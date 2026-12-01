@@ -32,7 +32,12 @@ builder.Services.AddInventoryThemePreferences(async sp =>
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices();
-builder.Services.AddMudExtensions(cfg => cfg.WithDefaultDialogOptions(d => d.DragMode = MudDialogDragMode.Simple));
+builder.Services.AddMudExtensions(cfg => cfg.WithDefaultDialogOptions(d =>
+{
+    d.DragMode = MudDialogDragMode.Simple;
+    d.Animations = [];
+    d.AnimateClose = false;
+}));
 builder.Services.AddHttpContextAccessor();
 
 var app = builder.Build();
