@@ -8,14 +8,15 @@
 <MudSnackbarProvider />
 
 <MudLayout>
-    <MudAppBar Elevation="0" Dense="true">
-        <MudIcon Icon="@Icons.Material.Filled.People" Class="mr-2" />
-        <MudText Typo="Typo.h6">Пользователи</MudText>
-    </MudAppBar>
-    <MudMainContent Class="pa-6">
+    <MudMainContent Class="pa-2 entity-form-main inventory-layout-content">
         <ClayErrorBar />
         <ClayDbReconnectOverlay />
-        <ClayFormActions />
-        @Body
+        <CascadingValue Name="EntityFormActions" Value="@EntityFormActions">
+            @Body
+        </CascadingValue>
     </MudMainContent>
 </MudLayout>
+
+@code {
+    private static RenderFragment EntityFormActions => @<ClayFormActions />;
+}

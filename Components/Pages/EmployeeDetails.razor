@@ -5,6 +5,7 @@
 
 <PageTitle>Сотрудник</PageTitle>
 
+@EntityFormActions
 <MudText Typo="Typo.h5" Class="mb-4">Сотрудник</MudText>
 
 @if (!_loading && _employee is null)
@@ -33,6 +34,8 @@ else if (_employee is not null)
 </MudOverlay>
 
 @code {
+    [CascadingParameter(Name = "EntityFormActions")] private RenderFragment? EntityFormActions { get; set; }
+
     private Employee? _employee;
     private bool _loading = true;
     private int _loadedId = int.MinValue;

@@ -1,1 +1,110 @@
 /* Общие стили приложения находятся в Clayzor.Lib.Web.Controls/css/clay.css. */
+
+.users-search-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem;
+}
+
+.users-search-entry {
+    display: flex;
+    align-items: center;
+    gap: var(--clay-form-row-gap, .5rem);
+    flex: 1 1 13rem;
+    min-inline-size: min(100%, 13rem);
+    max-inline-size: 24rem;
+}
+
+.users-search-input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+}
+
+.users-search-input .clay-field-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+}
+
+.users-search-layout {
+    padding-block-start: .5rem;
+}
+
+.users-search-layout .clay-tree-panel-tree-header {
+    display: flex;
+    align-items: center;
+}
+
+.users-search-title {
+    font-size: calc(var(--clay-font-size, 1rem) * 1.1);
+    margin: 0;
+}
+
+.users-search-results {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+}
+
+.users-search-matches {
+    min-block-size: 0;
+    overflow: auto;
+}
+
+.users-selected-employees {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    max-block-size: min(45dvh, 24rem);
+    gap: .5rem;
+    margin-block-start: auto;
+    background: var(--mud-palette-background);
+}
+
+.users-selected-employees > .clay-grid {
+    min-block-size: 0;
+    overflow: auto;
+}
+
+.users-selection-actions {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    gap: var(--clay-form-row-gap, .5rem);
+}
+
+.users-search-controls {
+    display: flex;
+    flex: 1 1 0;
+    min-inline-size: min(100%, 24rem);
+    gap: var(--clay-form-row-gap, .5rem);
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.users-search-controls > .clay-checkbox {
+    flex: 0 0 auto;
+    max-inline-size: 100%;
+}
+
+.users-search-controls > .clay-checkbox .clay-checkbox-label {
+    white-space: normal;
+}
+
+@media (max-width: 650px) {
+    .mud-main-content:has(.users-search-layout) {
+        overflow-y: auto;
+    }
+
+    .users-selected-employees {
+        position: sticky;
+        inset-block-end: 0;
+        z-index: 1;
+    }
+}

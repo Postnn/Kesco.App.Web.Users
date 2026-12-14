@@ -5,6 +5,7 @@ using Clayzor.Lib.Web.Controls.Services;
 using Clayzor.Lib.Web.Controls.Themes;
 using Clayzor.Lib.Web.Settings;
 using Kesco.App.Web.Users.Components;
+using Kesco.App.Web.Users.Services;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.Components.Authorization;
 using MudBlazor.Extensions;
@@ -15,16 +16,25 @@ ClayCorporateCulture.Apply();
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Configuration.AddWebConfig();
+var webConfigPath = Path.Combine(builder.Environment.ContentRootPath, "web.config");
+builder.Configuration.AddWebConfig(webConfigPath);
+builder.Configuration.AddWebConfigUriSettings(webConfigPath);
+builder.Configuration["Sql:UseWindowsImpersonation"] = WebConfigExtensions.ReadAppSettingFromWebConfig("Sql:UseWindowsImpersonation")
+    ?? builder.Configuration["Sql:UseWindowsImpersonation"];
 var claySettings = builder.Configuration.BindClaySettings();
 builder.Services.AddSingleton(claySettings);
 DapperColumnMapper.Initialize();
 
 builder.Services.AddScoped<ClayErrorService>();
 builder.Services.AddScoped<ISqlErrorHandler>(sp => sp.GetRequiredService<ClayErrorService>());
-builder.Services.AddScoped<DbManager>(sp => new DbManager(claySettings.ConnectionString, sp.GetRequiredService<ISqlErrorHandler>()));
+builder.Services.AddScoped<DbManager>(sp => new DbManager(claySettings.ConnectionString,
+    sp.GetRequiredService<ISqlErrorHandler>(), impersonationIdentityResolver: () => ClaySqlWindowsIdentity.ResolveAsync(sp)));
 builder.Services.AddScoped<ClayDbReconnectService>();
 builder.Services.AddScoped<ClayFormWindowService>();
+builder.Services.AddClayTree(builder.Configuration);
+var draftSettings = builder.Configuration.BindClayDraftSettings();
+builder.Services.AddSingleton(draftSettings);
+builder.Services.AddScoped<ClayDraftService>();
 
 builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
 builder.Services.AddAuthorization(options => options.FallbackPolicy = options.DefaultPolicy);
@@ -54,5 +64,8 @@ app.UseStaticFiles();
 app.UseAntiforgery();
 app.UseAuthentication();
 app.UseAuthorization();
+if (draftSettings.Enabled)
+    DraftKeyEndpoint.Map(app);
+UserDataEndpoint.Map(app);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
