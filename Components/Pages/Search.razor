@@ -1,104 +1,341 @@
 @page "/search"
-@using Clayzor.Lib.Web.Settings
-@using Kesco.App.Web.Users.Models
+@page "/Search.aspx"
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Entities.Tree
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Components.Tree
+@using Clayzor.Lib.Web.Controls.Components.Tree.Models
+@using Clayzor.Lib.Web.Controls.Services
 @using Microsoft.AspNetCore.WebUtilities
-@inherits ClayGridPageBase<EmployeeSearchEntity>
-@inject ClayAppSettings AppSettings
+@inject DbManager Db
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject ClayFormWindowService Windows
+@implements IDisposable
 
 <PageTitle>Поиск сотрудников</PageTitle>
 
-<ClayGrid TEntity="IClayGridRow"
-          @ref="_dataGrid"
-          Options="_gridOptions"
-          DataLoader="this"
-          Items="_rows"
-          Loading="_loading"
-          TotalCount="@_query.TotalCount"
-          PageNumber="@_query.PageNumber"
-          OnGroupToggle="ToggleGroup">
-    <ColumnDefs>
-        <ClayColumnDef ColumnId="1" SqlName="Name"   DisplayName="Сотрудник" Filterable="true" />
-        <ClayColumnDef ColumnId="2" SqlName="NameEn" DisplayName="Имя на английском" Filterable="true" />
-        @if (_returnMode)
-        {
-            <ClayColumnDef ColumnId="3" SqlName="Id" DisplayName="Действие" />
-        }
-    </ColumnDefs>
-    <Columns>
-        <ClayColumn TEntity="IClayGridRow" ColumnId="1">
-            <CellTemplate>
-                @if (context.Item is DetailRow<EmployeeSearchEntity> detail)
+<div class="inventory-list-page users-search-layout">
+    <ClayTreePanel TreeLabel="Организации">
+        <TreeHeader>
+            <h1 class="users-search-title">Сотрудники</h1>
+        </TreeHeader>
+        <DetailsHeader>
+            <div class="users-search-header">
+                <div class="users-search-controls">
+                    <div class="users-search-entry">
+                        <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchTextAsync" />
+                        <div class="users-search-input" @onkeydown="SearchKeyAsync">
+                            <ClayText @bind-Value="_search" Options="SearchOptions" />
+                        </div>
+                    </div>
+                    <ClayCheckbox State="_includeChildren" StateChanged="SetIncludeChildrenAsync" Disabled="@(!_showTree)"
+                                  Label="включая сотрудников подчинённых подразделений" />
+                </div>
+                @EntityFormActions
+            </div>
+        </DetailsHeader>
+        <Tree>
+            @if (_showTree)
+            {
+                <ClayTreeView Options="TreeOptions" OnNodeClick="SelectDepartmentAsync" />
+            }
+        </Tree>
+        <Details>
+            <div class="users-search-results">
+                @if (_hasQuery)
                 {
-                    @detail.Item.Name
+                    <section class="users-search-matches" aria-label="@_gridTitle">
+                        <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="_rows" Options="_resultsOptions"
+                                  Loading="_loading" RowActions="ResultActions">
+                            <ColumnDefs>
+                                <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
+                                @if (_showShared)
+                                {
+                                    <ClayColumnDef ColumnId="2" SqlName="SharedName" DisplayName="Группа посменной работы" />
+                                }
+                            </ColumnDefs>
+                            <Columns>
+                                <ClayColumn TEntity="EmployeeSearchRow" ColumnId="1">
+                                    <CellTemplate>
+                                        <a href="@EmployeeUrl(context.Item.Id)" target="_blank" rel="noopener"
+                                           @onclick:preventDefault @onclick="@(() => OpenEmployeeAsync(context.Item.Id))">@context.Item.Name</a>
+                                    </CellTemplate>
+                                </ClayColumn>
+                                @if (_showShared)
+                                {
+                                    <ClayColumn TEntity="EmployeeSearchRow" ColumnId="2">
+                                        <CellTemplate>
+                                            @if (context.Item.SharedId is int id && !string.IsNullOrEmpty(context.Item.SharedName))
+                                            {
+                                                <a href="@EmployeeUrl(id)" target="_blank" rel="noopener"
+                                                   @onclick:preventDefault @onclick="@(() => OpenEmployeeAsync(id))">@context.Item.SharedName</a>
+                                            }
+                                            else
+                                            {
+                                                @context.Item.SharedName
+                                            }
+                                        </CellTemplate>
+                                    </ClayColumn>
+                                }
+                            </Columns>
+                        </ClayGrid>
+                    </section>
                 }
-            </CellTemplate>
-        </ClayColumn>
-        <ClayColumn TEntity="IClayGridRow" ColumnId="2">
-            <CellTemplate>
-                @if (context.Item is DetailRow<EmployeeSearchEntity> detail)
+
+                @if (_returnMode == 2)
                 {
-                    @detail.Item.NameEn
+                    <section class="users-selected-employees" aria-label="Выбранные сотрудники">
+                        <ClayGrid TEntity="EmployeeSearchName" Items="@(_selected.ToArray())" Options="SelectionOptions">
+                            <ColumnDefs>
+                                <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
+                            </ColumnDefs>
+                            <Columns>
+                                <ClayColumn TEntity="EmployeeSearchName" ColumnId="1" TextSelector="@(row => row.Name)" />
+                            </Columns>
+                            <RowActions Context="row">
+                                <ClayButton Icon="@Icons.Material.Filled.Remove" Text="Исключить"
+                                            OnClick="@(() => _selected.RemoveAll(item => item.Id == row.Id))" />
+                            </RowActions>
+                        </ClayGrid>
+                        <div class="users-selection-actions">
+                            <ClayToolbarButton Options="SaveOptions" OnClick="ReturnSelectionAsync" Disabled="@(_returning || !_selectionReady)" />
+                            <ClayToolbarButton Options="CancelOptions" OnClick="CancelAsync" Disabled="_returning" />
+                        </div>
+                    </section>
                 }
-            </CellTemplate>
-        </ClayColumn>
-        @if (_returnMode)
-        {
-            <ClayColumn TEntity="IClayGridRow" ColumnId="3">
-                <CellTemplate>
-                    @if (context.Item is DetailRow<EmployeeSearchEntity> detail)
-                    {
-                        <MudButton Variant="Variant.Text" Color="Color.Primary"
-                                   OnClick="() => ReturnEmployeeAsync(detail.Item)">
-                            Выбрать
-                        </MudButton>
-                    }
-                </CellTemplate>
-            </ClayColumn>
-        }
-    </Columns>
-</ClayGrid>
+            </div>
+        </Details>
+    </ClayTreePanel>
+</div>
 
 @code {
-    private ClayGrid<IClayGridRow> _dataGrid = null!;
-    private ClayGridOptions _gridOptions = null!;
-    private bool _returnMode;
-    private string _requestId = string.Empty;
+    [CascadingParameter(Name = "EntityFormActions")] private RenderFragment? EntityFormActions { get; set; }
 
-    /// <summary>Ссылка на грид для базового загрузчика данных.</summary>
-    protected override IClayGrid? Grid => _dataGrid;
+    private static readonly ClayTextOptions SearchOptions = new()
+    {
+        Label = "Поиск",
+        Placeholder = "Поиск по ФИО и номеру телефона",
+        MaxLength = EmployeeSearchData.SearchLength,
+    };
+    private static readonly ClayToolbarButtonOptions SaveOptions = new() { Text = "Сохранить" };
+    private static readonly ClayToolbarButtonOptions CancelOptions = new() { Text = "Отмена" };
+    private static readonly ClayTreeOptions TreeOptions = new()
+    {
+        TreeId = "users-organisations", SelectSql = SQLQueries.SELECT_ДеревоПодразделенийСотрудников,
+        HierarchyMode = ClayTreeHierarchyMode.ParentKey, OrderBy = "SortKey",
+        Schema = new() { IdColumn = "Id", TextColumn = "Name", ExtraColumns = ["SortKey"] },
+        PersistExpandedState = false, ShowLines = true, PanelTitle = "Организации", AccessibleLabel = "Организации",
+        FilterColumns = [new() { SqlName = "Name", DisplayName = "Организация или подразделение", ColumnType = ColumnType.Text }],
+    };
+    private readonly ClayGridOptions _resultsOptions = GridOptions("users-search-grid");
+    private static readonly ClayGridOptions SelectionOptions = GridOptions("users-selected-grid");
+    private readonly List<EmployeeSearchName> _selected = [];
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<EmployeeSearchRow> _rows = [];
+    private string? _search;
+    private string? _requestId;
+    private string? _userState;
+    private int[] _initialSelection = [];
+    private int? _department;
+    private int _clientId;
+    private int _returnMode;
+    private long _queryVersion;
+    private bool _includeChildren = true;
+    private bool _showShared;
+    private bool _showTree;
+    private bool _selectionReady;
+    private bool _hasQuery;
+    private bool _loading;
+    private bool _returning;
+    private bool _disposed;
+    private string _gridTitle = "Сотрудники";
+    private RenderFragment<EmployeeSearchRow>? ResultActions => _returnMode == 0
+        ? null
+        : row => @<ClayButton Icon="@Icons.Material.Filled.ArrowBack" Text="Выбрать"
+                             Disabled="@(_returning || _returnMode == 2 && !_selectionReady)"
+                             OnClick="@(() => SelectAsync(row))" />;
 
-    /// <summary>Читает режим возврата и создаёт настройки серверного грида.</summary>
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
-        _returnMode = query.GetValueOrDefault("return") == "1";
+        _returnMode = query.GetValueOrDefault("return").ToString() switch { "1" => 1, "2" => 2, _ => 0 };
         _requestId = query.GetValueOrDefault("requestId").ToString();
-        _query.SearchText = query.GetValueOrDefault("search").ToString();
-        _gridOptions = new ClayGridOptions
-        {
-            Title = "Поиск сотрудников",
-            Id = "users-search-grid",
-            SelectSql = SQLQueries.SELECT_СотрудникиДляПоиска,
-            SearchColumns = ["Name", "NameEn"],
-            InitialSearchText = _query.SearchText,
-            DefaultOrder = "Name",
-            PageSize = AppSettings.DefaultPageSize,
-            ShowAddButton = false,
-            ShowPagination = true,
-            FilterColumnTypes = FilterColumnTypes,
-        };
+        _userState = query.GetValueOrDefault("userstate").ToString();
+        _clientId = int.TryParse(query.GetValueOrDefault("clid"), out var clientId) && clientId >= 0 ? clientId : 0;
+        _search = query.GetValueOrDefault("search").ToString();
+        if (_returnMode == 2)
+            _initialSelection = query.GetValueOrDefault("selectedid").ToString().Split(',')
+                .Select(value => int.TryParse(value, out var id) ? id : 0)
+                .Where(id => id > 0).Distinct().ToArray();
     }
 
-    private async Task ReturnEmployeeAsync(EmployeeSearchEntity employee)
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!firstRender)
+            return;
+
+        await SearchTextAsync();
+        if (_disposed)
+            return;
+
+        try
+        {
+            _includeChildren = await EmployeeSearchData.ReadIncludeChildrenAsync(Db, _clientId, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Microsoft.Data.SqlClient.SqlException) { }
+
+        if (_initialSelection.Length > 0)
+        {
+            try
+            {
+                var names = (await EmployeeSearchData.ReadNamesAsync(Db, _initialSelection, _lifetime.Token))
+                    .ToDictionary(row => row.Id);
+                foreach (var id in _initialSelection)
+                    if (names.TryGetValue(id, out var name))
+                        _selected.Add(name);
+            }
+            catch (OperationCanceledException) when (_disposed) { }
+            catch (Microsoft.Data.SqlClient.SqlException) { }
+        }
+
+        if (!_disposed)
+        {
+            _selectionReady = true;
+            _showTree = true;
+            StateHasChanged();
+        }
+    }
+
+    private Task SearchKeyAsync(KeyboardEventArgs args) =>
+        args is { Key: "Enter", Repeat: false, AltKey: false, CtrlKey: false, MetaKey: false, ShiftKey: false }
+            ? SearchTextAsync() : Task.CompletedTask;
+
+    private Task SearchTextAsync()
+    {
+        var text = _search?.Trim();
+        if (string.IsNullOrEmpty(text))
+            return Task.CompletedTask;
+        _department = null;
+        return LoadAsync(text, null);
+    }
+
+    private Task SelectDepartmentAsync(ClayTreeNode node)
+    {
+        _search = "";
+        _department = Convert.ToInt32(node.RawId, System.Globalization.CultureInfo.InvariantCulture);
+        return LoadAsync("", _department);
+    }
+
+    private async Task SetIncludeChildrenAsync(bool? value)
+    {
+        _includeChildren = value == true;
+        try
+        {
+            await EmployeeSearchData.SaveIncludeChildrenAsync(Db, _clientId, _includeChildren, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Microsoft.Data.SqlClient.SqlException) { }
+        if (!_disposed && _department is > 0)
+            await LoadAsync("", _department);
+    }
+
+    private async Task LoadAsync(string text, int? department)
+    {
+        var version = ++_queryVersion;
+        _hasQuery = true;
+        _loading = true;
+        _rows = [];
+        _showShared = false;
+        _gridTitle = department.HasValue ? "Сотрудники подразделения" : "Результаты поиска";
+        _resultsOptions.EmptyText = department.HasValue ? "Сотрудники не найдены" :
+            "По данному критерию сотрудники не найдены. Измените строку поиска.";
+        try
+        {
+            var rows = await EmployeeSearchData.SearchAsync(Db, text, department, _userState, _includeChildren, _lifetime.Token);
+            if (_disposed || version != _queryVersion)
+                return;
+            _rows = rows;
+            _showShared = rows.Any(row => !string.IsNullOrEmpty(row.SharedName));
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Microsoft.Data.SqlClient.SqlException) { }
+        finally
+        {
+            if (!_disposed && version == _queryVersion)
+            {
+                _loading = false;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private string EmployeeUrl(int id) => Navigation.ToAbsoluteUri(
+        FormattableString.Invariant($"user?id={id}")).AbsoluteUri;
+
+    private async Task OpenEmployeeAsync(int id)
+    {
+        if (!await Windows.OpenAsync(EmployeeUrl(id), FormattableString.Invariant($"users-employee-{id}"), _lifetime.Token))
+            Snackbar.Add("Не удалось открыть карточку сотрудника", Severity.Error);
+    }
+
+    private Task SelectAsync(EmployeeSearchRow row)
+    {
+        if (_returnMode == 1)
+            return ReturnAsync(row.Id);
+        if (_returnMode == 2 && _selectionReady && !_selected.Any(item => item.Id == row.Id))
+            _selected.Add(new EmployeeSearchName { Id = row.Id, Name = row.Name });
+        return Task.CompletedTask;
+    }
+
+    private Task ReturnSelectionAsync() => ReturnAsync(_selected
+        .Select(row => new { value = row.Id, label = row.Name }).ToArray());
+
+    private async Task ReturnAsync(object value)
+    {
+        if (_returning || _disposed)
+            return;
         if (string.IsNullOrWhiteSpace(_requestId))
         {
             Snackbar.Add("Идентификатор запроса возврата не задан", Severity.Error);
             return;
         }
 
-        var returned = await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _requestId, employee.Id);
-        if (!returned)
-            Snackbar.Add("Не удалось вернуть значение в форму-источник", Severity.Error);
+        _returning = true;
+        try
+        {
+            if (!await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _requestId, value))
+            {
+                _returning = false;
+                Snackbar.Add("Не удалось вернуть значение в форму-источник", Severity.Error);
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            _returning = false;
+        }
+    }
+
+    private Task CancelAsync() => JS.InvokeVoidAsync("claySelectAdvancedSearch.close").AsTask();
+
+    private static ClayGridOptions GridOptions(string id) => new()
+    {
+        Id = id, ShowToolbar = false, ShowPagination = false, ShowAddButton = false,
+        AllowSorting = false, AllowColumnReorder = false, AutoHeight = true, EnableValueFilter = false,
+    };
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
     }
 }
