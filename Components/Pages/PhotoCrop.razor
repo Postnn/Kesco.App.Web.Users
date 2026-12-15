@@ -1,0 +1,98 @@
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Kesco.App.Web.Users.Services
+@using Microsoft.Data.SqlClient
+@implements IAsyncDisposable
+@inject DbManager Db
+@inject IJSRuntime JS
+@inject AuthenticationStateProvider Auth
+
+<div class="users-photo-original">
+    <div class="users-photo-frame" @ref="_frame">
+        <img alt="Оригинал фотографии" src="@($"photo.ashx?phId={Photo.Id}&w=300&dt={Photo.ChangedAt.Ticks}")" width="300" draggable="false" />
+        <div class="users-photo-square" hidden>
+            <span data-corner="nw"></span>
+            <span data-corner="ne"></span>
+            <span data-corner="sw"></span>
+            <span data-corner="se"></span>
+        </div>
+    </div>
+    @if (_error != null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
+    @if (CanCrop)
+    {
+        @if (_cropping)
+        {
+            <p>Перетащите рамку за середину, измените размер за угол. С клавиатуры — стрелки и клавиши + / −.</p>
+            <ClayToolbarButton Options="_save" Disabled="_busy" OnClick="SaveAsync" />
+            <ClayToolbarButton Options="_cancel" Disabled="_busy" OnClick="CancelAsync" />
+        }
+        else
+        {
+            <ClayToolbarButton Options="_start" Disabled="_busy" OnClick="StartAsync" />
+        }
+    }
+</div>
+
+@code {
+    /// <summary>Сотрудник, чья миниатюра изменяется.</summary>
+    [Parameter] public int EmployeeId { get; set; }
+    /// <summary>Текущий оригинал.</summary>
+    [Parameter, EditorRequired] public EmployeePhotoEntry Photo { get; set; } = null!;
+    /// <summary>Доступность выделения по правам оператора.</summary>
+    [Parameter] public bool CanCrop { get; set; }
+    /// <summary>Перечитать миниатюру после подтверждённой записи.</summary>
+    [Parameter] public EventCallback Saved { get; set; }
+    private readonly ClayToolbarButtonOptions _start = new() { Text = "Создать мини-фотографию" };
+    private readonly ClayToolbarButtonOptions _save = new() { Text = "Сохранить", Icon = Icons.Material.Filled.Save };
+    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
+    private ElementReference _frame;
+    private IJSObjectReference? _module;
+    private string? _error;
+    private bool _busy, _cropping, _disposed;
+
+    private async Task StartAsync()
+    {
+        _error = null;
+        _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/photoCrop.js");
+        _cropping = await _module.InvokeAsync<bool>("start", _frame);
+        if (!_cropping) _error = "Дождитесь загрузки оригинала.";
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_module != null) await _module.InvokeVoidAsync("cancel", _frame);
+        _error = null;
+        _cropping = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_module == null || !_cropping || _busy || !CanCrop) return;
+        _busy = true;
+        try
+        {
+            var crop = await _module.InvokeAsync<EmployeePhotoCrop>("selection", _frame);
+            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var photo = await EmployeePhoto.ReadAsync(Db, EmployeeId, Photo.Id, false);
+            if (photo?.Bytes == null || photo.Modified != Photo.ChangedAt)
+                throw new InvalidDataException("Выбранная фотография изменилась. Обновите страницу.");
+            var bytes = crop.Create(photo.Bytes);
+            if (_disposed) return;
+            await EmployeePhotoAlbum.SaveMiniAsync(Db, login, EmployeeId, Photo.Id, bytes);
+            if (!_disposed) await Saved.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidDataException) { _error = ex.Message; }
+        catch (SqlException) { /* Подробности зарегистрированы DbManager. */ }
+        finally { _busy = false; }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_module == null) return;
+        try { await _module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+}

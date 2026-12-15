@@ -1,0 +1,118 @@
+@page "/photoList.aspx"
+@page "/photoList"
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Microsoft.AspNetCore.WebUtilities
+@using Microsoft.Data.SqlClient
+@inject DbManager Db
+@inject AuthenticationStateProvider Auth
+@inject IConfiguration Configuration
+@inject TimeProvider Clock
+@implements IDisposable
+
+<PageTitle>Фотографии сотрудников</PageTitle>
+<ClayEntityForm Loading="_loading" LoadingText="Загрузка списка фотографий…">
+    <ChildContent>
+        @if (_denied)
+        {
+            <MudAlert Severity="Severity.Error">Нет доступа к списку фотографий.</MudAlert>
+        }
+        else if (_rows != null)
+        {
+            <ClayGrid TEntity="EmployeePhotoAlbum" Items="_rows" Options="_options">
+                <ColumnDefs>
+                    <ClayColumnDef ColumnId="1" SqlName="MiniChangedAt" DisplayName="Мини-фото" />
+                    <ClayColumnDef ColumnId="2" SqlName="Name" DisplayName="Сотрудник" />
+                    <ClayColumnDef ColumnId="3" SqlName="Company" DisplayName="Компания" />
+                </ColumnDefs>
+                <Columns>
+                    <ClayColumn TEntity="EmployeePhotoAlbum" ColumnId="1">
+                        <CellTemplate>
+                            @if (context.Item.MiniChangedAt != null)
+                            {
+                                <img src="@MiniUrl(context.Item)" alt="@context.Item.Name" width="128" height="128"
+                                     loading="lazy" title="@context.Item.MiniTitle" />
+                            }
+                            else
+                            {
+                                <span class="mud-error-text">нет мини-фото</span>
+                            }
+                        </CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="EmployeePhotoAlbum" ColumnId="2">
+                        <CellTemplate>
+                            <a href="@($"user?id={context.Item.Id}")" target="_blank" rel="noopener">@context.Item.Name</a>
+                        </CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="EmployeePhotoAlbum" ColumnId="3">
+                        <CellTemplate>
+                            @if (CompanyUrl(context.Item) is string url)
+                            {
+                                <a href="@url" target="_blank" rel="noopener">@context.Item.Company</a>
+                            }
+                            else
+                            {
+                                @context.Item.Company
+                            }
+                        </CellTemplate>
+                    </ClayColumn>
+                </Columns>
+                <RowActions Context="row">
+                    <ClayButton Text="Фотографии сотрудника" Icon="@Icons.Material.Filled.Edit"
+                                Href="@($"photos.aspx?id={row.Id}")" Target="_blank" />
+                    @if (row.MiniChangedAt != null)
+                    {
+                        <ClayButton Text="Обновить" Icon="@Icons.Material.Filled.Refresh" OnClick="@(() => Refresh(row.Id))" />
+                    }
+                </RowActions>
+            </ClayGrid>
+        }
+    </ChildContent>
+</ClayEntityForm>
+
+@code {
+    private readonly ClayGridOptions _options = new()
+    {
+        Id = "users-photo-list", ShowToolbar = false, ShowPagination = false, ShowAddButton = false,
+        AllowSorting = false, AllowColumnReorder = false, EmptyText = "Мини-фото сотрудников не найдены!"
+    };
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Dictionary<int, long> _versions = [];
+    private EmployeePhotoAlbum[]? _rows;
+    private Employee? CurrentUser { get; set; }
+    private bool _loading = true, _denied;
+
+    /// <inheritdoc />
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var principal = (await Auth.GetAuthenticationStateAsync()).User;
+            CurrentUser = await Employee.GetCurrentAsync(Db, principal.Identity?.Name, _lifetime.Token);
+            if (CurrentUser == null) _denied = true;
+            else _rows = (await EmployeePhotoAlbum.ListAsync(Db, _lifetime.Token)).ToArray();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (SqlException) { /* Контекст запроса уже показан через ClayErrorBar. */ }
+        finally { _loading = false; }
+    }
+
+    private string? CompanyUrl(EmployeePhotoAlbum row) =>
+        row.CompanyId is > 0 && !string.IsNullOrWhiteSpace(row.Company) &&
+        Uri.TryCreate(Configuration["URI_person_form"], UriKind.Absolute, out var url) &&
+        url.Scheme is "http" or "https" && url.UserInfo.Length == 0
+            ? QueryHelpers.AddQueryString(url.AbsoluteUri, "id", row.CompanyId.Value.ToString()) : null;
+
+    private string MiniUrl(EmployeePhotoAlbum row) =>
+        $"photo.ashx?mini=1&id={row.Id}&dt={_versions.GetValueOrDefault(row.Id, row.MiniChangedAt!.Value.Ticks)}";
+
+    private void Refresh(int id) => _versions[id] = Math.Max(Clock.GetUtcNow().Ticks, _versions.GetValueOrDefault(id) + 1);
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

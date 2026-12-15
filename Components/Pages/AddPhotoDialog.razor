@@ -1,0 +1,19 @@
+@using Clayzor.Lib.Web.Controls.Components.Form
+
+<MudDialog Class="users-photo-dialog">
+    <DialogContent>
+        <CascadingValue Name="EntityFormActions" Value="@FormActions">
+            <PhotoUploadForm EmployeeId="EmployeeId" Applied="Applied"
+                             Saved="@(() => Dialog.Close(DialogResult.Ok(true)))" Cancelled="Dialog.Cancel" />
+        </CascadingValue>
+    </DialogContent>
+</MudDialog>
+
+@code {
+    private static RenderFragment FormActions => @<ClayFormActions Form="@(new ClayFormHelp("Users/addPhoto.aspx"))" />;
+    /// <summary>Сотрудник, получающий новый оригинал.</summary>
+    [Parameter] public int EmployeeId { get; set; }
+    /// <summary>Перечитать альбом после применения с сохранением открытого диалога.</summary>
+    [Parameter] public EventCallback Applied { get; set; }
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = null!;
+}

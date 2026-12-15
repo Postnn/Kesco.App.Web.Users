@@ -15,7 +15,7 @@
                 @if (string.IsNullOrEmpty(ReturnId) || ReturnId == "0")
                 {
                     <ClayToolbarButton Options="_receipt" Disabled="@(_busy || _edit == null || Report == null)" OnClick="OpenReportAsync" />
-                    <ClayToolbarButton Options="_photos" Disabled="@(_busy || _edit == null || Photos == null)" OnClick="OpenPhotosAsync" />
+                    <ClayToolbarButton Options="_photos" Disabled="@(_busy || _edit == null)" OnClick="OpenPhotosAsync" />
                 }
                 <ClayToolbarButton Options="_refresh" Disabled="@_busy" OnClick="ResetAsync" />
                 <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />

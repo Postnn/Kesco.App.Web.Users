@@ -80,7 +80,8 @@ public partial class EmployeeFieldsEditor
     private bool CanCommit => !_busy && !_disposed && _pending == 0 && _edit != null && CurrentUser != null;
     private bool Dirty => _edit != null && _original?.Changed(_edit) == true;
     private string? Report => Address("URI_report");
-    private string? Photos => Address("URI_user_photos");
+    [Inject] private NavigationManager Navigation { get; set; } = null!;
+    private string Photos => Address("URI_user_photos") ?? Navigation.ToAbsoluteUri("photos.aspx").AbsoluteUri;
     private string? Address(string key) => Uri.TryCreate(Config[key], UriKind.Absolute, out var url)
         && url.Scheme is "http" or "https" && url.UserInfo.Length == 0 ? url.AbsoluteUri : null;
 
@@ -268,7 +269,7 @@ public partial class EmployeeFieldsEditor
         else builder.AddContent(7, missing);
     };
 
-    private Task OpenPhotosAsync() => OpenWindowAsync(QueryHelpers.AddQueryString(Photos!, "Id", EmployeeId.ToString()), $"photos-{EmployeeId}");
+    private Task OpenPhotosAsync() => OpenWindowAsync(QueryHelpers.AddQueryString(Photos, "Id", EmployeeId.ToString()), $"photos-{EmployeeId}");
 
     private async Task OpenWindowAsync(string url, string key)
     {

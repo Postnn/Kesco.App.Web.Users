@@ -1,0 +1,178 @@
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Kesco.App.Web.Users.Services
+@using Microsoft.Data.SqlClient
+@inject DbManager Db
+@inject IJSRuntime JS
+@inject AuthenticationStateProvider Auth
+@inject TimeProvider Clock
+@implements IDisposable
+
+<ClayEntityForm Loading="_saving" LoadingText="Сохранение фотографии…">
+    <Toolbar>
+        <ClayToolbar>
+            <ClayToolbarButton Options="_ok" Disabled="@(!CanSave)" OnClick="@(() => SaveAsync(true))" />
+            <ClayToolbarButton Options="_apply" Disabled="@(!CanSave)" OnClick="@(() => SaveAsync(false))" />
+            <ClayToolbarButton Options="_refresh" Disabled="@(_saving || _reading)" OnClick="Reset" />
+            <ClayToolbarButton Options="_cancel" Disabled="_saving" OnClick="Cancelled" />
+        </ClayToolbar>
+    </Toolbar>
+    <ChildContent>
+        <ClayEditorFocusScope Label="Добавление фотографии" Ready="true" Inert="_saving">
+            <div class="users-photo-upload">
+                <div aria-live="polite">
+                    <div>Параметры сохранённой фотографии</div>
+                    <ol class="users-photo-requirements">
+                        <li>Дата фотографирования — не больше текущей даты. @Feedback(_checks?.Date, _date.HasValue)</li>
+                        <li>Размер изображения — ширина 531 px, высота 709 px при плотности 300 точек на дюйм
+                            (соотношение сторон 3/4). @Feedback(_checks?.Resolution)</li>
+                        <li>Цветность — 16,5 млн цветов или 24 бита на точку RGB (24bppRGB). @Feedback(_checks?.PixelFormat)</li>
+                        <li>Формат — JPEG. @Feedback(_checks?.Format)</li>
+                        <li>Размер файла не более 64 КБ. @Feedback(_checks?.Size)</li>
+                    </ol>
+                    <div class="mud-secondary-text">Допускаются другие размеры с отношением ширины к высоте 0,75 после округления до сотых.</div>
+                </div>
+                @if (_checks?.AdditionalInfo != null) { <div class="mud-error-text">@_checks.AdditionalInfo</div> }
+                @if (_message != null)
+                {
+                    <MudAlert Severity="Severity.Error">@_message</MudAlert>
+                }
+                <div class="users-photo-file">
+                    <label for="@_fileId">Выберите файл с фотографией:</label>
+                    <InputFile @key="_fileId" id="@_fileId" @ref="_file" OnChange="ChooseAsync" accept="image/jpeg,.jpg,.jpeg"
+                               aria-label="Фотография" disabled="@_saving" />
+                </div>
+                <ClayDatePicker @key="_fileId" Value="_date" ValueChanged="ChangeDate" Options="_dateOptions" />
+                @if (_saved) { <div role="status">Фотография сохранена.</div> }
+                @if (_preview != null)
+                {
+                    <img src="@_preview" alt="Предпросмотр выбранной фотографии" width="160" />
+                }
+            </div>
+        </ClayEditorFocusScope>
+    </ChildContent>
+</ClayEntityForm>
+
+@code {
+    /// <summary>Сотрудник, к которому добавляется фотография.</summary>
+    [Parameter] public int EmployeeId { get; set; }
+    /// <summary>Возврат после подтверждённого сохранения.</summary>
+    [Parameter] public EventCallback Saved { get; set; }
+    /// <summary>Возврат без записи.</summary>
+    [Parameter] public EventCallback Cancelled { get; set; }
+    /// <summary>Обновляет родительскую форму после применения без закрытия.</summary>
+    [Parameter] public EventCallback Applied { get; set; }
+    private readonly ClayDatePickerOptions _dateOptions = new()
+    {
+        Label = "Дата фотографирования", Required = true, LabelPlacement = ClayLabelPlacement.Left
+    };
+    private readonly ClayToolbarButtonOptions _ok = new()
+    {
+        Text = "ОК", Title = "Сохранить и закрыть", Icon = Icons.Material.Filled.Check,
+        Color = Color.Primary, Variant = Variant.Filled
+    };
+    private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
+    private string _fileId = $"photo-{Guid.NewGuid():N}";
+    private bool CanSave => !_saving && !_reading && !_saved && _bytes != null && _date.HasValue && _checks?.Valid == true;
+    private readonly ClayToolbarButtonOptions _apply = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
+    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
+    private InputFile? _file;
+    private DateTime? _date;
+    private byte[]? _bytes;
+    private PhotoChecks? _checks;
+    private string? _preview, _message;
+    private bool _reading, _saving, _saved;
+    private int _revision;
+
+    private RenderFragment Feedback(string? error, bool available = true) => @<text>
+        @if (available && _checks is { AdditionalInfo: null })
+        {
+            @if (error != null) { <span class="mud-error-text">@error</span> }
+            else { <MudIcon Icon="@Icons.Material.Filled.Check" Color="Color.Success" Size="Size.Small" Title="Соответствует" /> }
+        }
+    </text>;
+
+    private void Reset()
+    {
+        _revision++;
+        _fileId = $"photo-{Guid.NewGuid():N}";
+        _date = null;
+        _bytes = null;
+        _checks = null;
+        _message = _preview = null;
+        _saved = false;
+    }
+
+    private void ChangeDate(DateTime? value)
+    {
+        _date = value;
+        _saved = false;
+        if (_checks != null)
+            _checks = _checks with { Date = _date?.Date > Clock.GetLocalNow().Date ? _date?.ToString("dd.MM.yyyy") : null };
+    }
+
+    private async Task ChooseAsync(InputFileChangeEventArgs args)
+    {
+        var revision = ++_revision;
+        _reading = true;
+        _saved = false;
+        _preview = _message = null;
+        _checks = null;
+        _bytes = null;
+        try
+        {
+            if (args.File.Size > PhotoUpload.ReadLimit)
+            {
+                _message = "Файл превышает допустимый размер 64 КБ.";
+                return;
+            }
+            await using var input = args.File.OpenReadStream(PhotoUpload.ReadLimit);
+            using var memory = new MemoryStream();
+            await input.CopyToAsync(memory);
+            if (revision != _revision) return;
+            var check = await JS.InvokeAsync<PhotoChecks>("clayUsersFields.checkPhoto", _file!.Element, EmployeeId);
+            if (revision != _revision) return;
+            _bytes = memory.ToArray();
+            _checks = check with { Date = _date?.Date > Clock.GetLocalNow().Date ? _date?.ToString("dd.MM.yyyy") : null };
+            if (_checks.AdditionalInfo == null && _checks.Format == null)
+                _preview = "data:image/jpeg;base64," + Convert.ToBase64String(_bytes);
+        }
+        catch (Exception ex) when (ex is IOException or JSException or InvalidOperationException)
+        {
+            if (revision == _revision) _message = "Не удалось прочитать файл. Выберите его заново.";
+        }
+        finally { if (revision == _revision) _reading = false; }
+    }
+
+    private async Task SaveAsync(bool close)
+    {
+        if (!CanSave || _bytes == null) return;
+        _saving = true;
+        _message = null;
+        try
+        {
+            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            _checks = await PhotoUpload.CommitAsync(Db, login, EmployeeId, _bytes, _date, Clock);
+            if (!_checks.Valid) return;
+            _saved = true;
+            if (close) await Saved.InvokeAsync();
+            else
+            {
+                Reset();
+                _saved = true;
+                await Applied.InvokeAsync();
+            }
+        }
+        catch (UnauthorizedAccessException ex) { _message = ex.Message; }
+        catch (SqlException) { /* Контекст запроса зарегистрирован DbManager. */ }
+        finally { _saving = false; }
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _revision++;
+        _preview = null;
+        _bytes = null;
+    }
+}

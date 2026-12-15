@@ -62,6 +62,7 @@ builder.Services.AddMudExtensions(cfg => cfg.WithDefaultDialogOptions(d =>
     d.AnimateClose = false;
 }));
 builder.Services.AddHttpContextAccessor();
+EmployeeBadgeReport.Register(builder.Services);
 
 if (builder.Configuration["ClayKeys:Directory"] is { Length: > 0 } keys)
 {
@@ -85,5 +86,8 @@ app.UseAuthorization();
 if (draftSettings.Enabled)
     DraftKeyEndpoint.Map(app);
 UserDataEndpoint.Map(app);
+EmployeePhotoEndpoint.Map(app);
+PhotoUpload.Map(app);
+app.MapGet("/usercard.ashx", EmployeeBadgeReport.HandleAsync).RequireAuthorization();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();

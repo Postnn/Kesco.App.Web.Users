@@ -166,3 +166,59 @@
     vertical-align: middle;
     object-fit: contain;
 }
+
+.users-photo-name { font-size: 1.15em; margin-block: .5em; }
+.users-photo-view { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; margin-block: .75rem; }
+.users-photo-original { width: min(100%, 300px); }
+.users-photo-frame { position: relative; overflow: hidden; margin-bottom: .5rem; }
+.users-photo-frame img { display: block; width: 100%; }
+.users-photo-frame.is-cropping { touch-action: none; user-select: none; cursor: crosshair; }
+.users-photo-frame[data-drag="move"] { cursor: grabbing; }
+.users-photo-square {
+    position: absolute;
+    cursor: grab;
+    box-sizing: border-box;
+    border: 2px solid white;
+    box-shadow: 0 0 0 1px black, 0 0 0 100vmax rgb(0 0 0 / 45%);
+}
+.users-photo-square [data-corner] {
+    position: absolute;
+    width: min(25%, 28px);
+    height: min(25%, 28px);
+    cursor: nwse-resize;
+}
+.users-photo-square [data-corner]::after {
+    content: "";
+    position: absolute;
+    inset: 25%;
+    background: white;
+    border: 1px solid #222;
+    border-radius: 2px;
+}
+.users-photo-square [data-corner="nw"] { top: -6px; left: -6px; }
+.users-photo-square [data-corner="ne"] { top: -6px; right: -6px; cursor: nesw-resize; }
+.users-photo-square [data-corner="sw"] { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.users-photo-square [data-corner="se"] { bottom: -6px; right: -6px; }
+.users-photo-selected > td { background: var(--mud-palette-primary-hover) !important; }
+.users-photo-dialog .mud-dialog-content { padding: 0; }
+.users-photo-dialog .clay-entity-form-layout { height: min(65dvh, 34rem); }
+.users-photo-upload {
+    --clay-field-label-width: 16em;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--clay-form-row-gap);
+    overflow-wrap: anywhere;
+}
+.users-photo-requirements { padding-inline-start: 2.5em; margin: .25em 0; }
+.users-photo-requirements li::marker { content: counter(list-item) ") "; }
+.users-photo-requirements svg { vertical-align: middle; }
+.users-photo-file {
+    margin-top: 1.5em;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--clay-field-label-gap);
+}
+.users-photo-file input { max-width: 100%; }
+#users-photos :is(th,td) { text-align: center; }
+#users-photos :is(th,td):first-child { width: 1%; white-space: nowrap; }
