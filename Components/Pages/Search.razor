@@ -3,6 +3,10 @@
 @using Clayzor.Lib.DALC
 @using Clayzor.Lib.Entities.Inventory
 @using Clayzor.Lib.Entities.Tree
+@using Clayzor.Lib.Web.Controls.Components.Tree.State
+@using Kesco.App.Web.Users.Services
+@implements IClayTreeStateStore
+@inject IConfiguration Configuration
 @using Clayzor.Lib.Web.Controls.Components.Form
 @using Clayzor.Lib.Web.Controls.Components.Tree
 @using Clayzor.Lib.Web.Controls.Components.Tree.Models
@@ -40,7 +44,14 @@
         <Tree>
             @if (_showTree)
             {
-                <ClayTreeView Options="TreeOptions" OnNodeClick="SelectDepartmentAsync" />
+                <ClayTreeView @ref="_tree" Options="TreeOptions" CustomStateStore="this" OnNodeClick="SelectDepartmentAsync">
+                    <NodeTemplate Context="node">
+                        <span class="clay-tree-node-text" data-clay-tree-caption title="@node.Text"
+                              @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
+                            <img class="users-tree-icon" alt="" src="@IconUrl(node)" />@node.Text
+                        </span>
+                    </NodeTemplate>
+                </ClayTreeView>
             }
         </Tree>
         <Details>
@@ -122,12 +133,21 @@
     };
     private static readonly ClayToolbarButtonOptions SaveOptions = new() { Text = "Сохранить" };
     private static readonly ClayToolbarButtonOptions CancelOptions = new() { Text = "Отмена" };
+    private ClayTreeView? _tree;
+    private readonly SemaphoreSlim _treeWrites = new(1, 1);
+    private bool _restoredSelection;
+    private string? IconUrl(ClayTreeNode node)
+    {
+        var file = node.ParentId is null or DBNull || node.ParentId.ToString() == "0" ? "House.gif" : "Users.gif";
+        return Configuration["URI_styles"] is { Length: > 0 } root ? $"{root.TrimEnd('/')}/{file}" : null;
+    }
+
     private static readonly ClayTreeOptions TreeOptions = new()
     {
         TreeId = "users-organisations", SelectSql = SQLQueries.SELECT_ДеревоПодразделенийСотрудников,
         HierarchyMode = ClayTreeHierarchyMode.ParentKey, OrderBy = "SortKey",
         Schema = new() { IdColumn = "Id", TextColumn = "Name", ExtraColumns = ["SortKey"] },
-        PersistExpandedState = false, ShowLines = true, PanelTitle = "Организации", AccessibleLabel = "Организации",
+        PersistExpandedState = true, ShowLines = true, PanelTitle = "Организации", AccessibleLabel = "Организации",
         FilterColumns = [new() { SqlName = "Name", DisplayName = "Организация или подразделение", ColumnType = ColumnType.Text }],
     };
     private readonly ClayGridOptions _resultsOptions = GridOptions("users-search-grid");
@@ -223,6 +243,45 @@
             return Task.CompletedTask;
         _department = null;
         return LoadAsync(text, null);
+    }
+
+    async Task<ClayTreeState?> IClayTreeStateStore.LoadAsync(string treeId, CancellationToken ct)
+    {
+        if (_disposed) return null;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        try
+        {
+            await _treeWrites.WaitAsync(lifetime.Token);
+            string? raw;
+            try { raw = await EmployeeSearchData.ReadOrganisationStateAsync(Db, _clientId, lifetime.Token); }
+            finally { _treeWrites.Release(); }
+            if (_disposed || !UserDataEndpoint.TryReadState(raw, out var saved)) return null;
+
+            var selected = saved.Selected.FirstOrDefault();
+            if (!_restoredSelection && selected > 0 && !_hasQuery && string.IsNullOrWhiteSpace(_search))
+            {
+                _restoredSelection = true;
+                _department = selected;
+                await LoadAsync("", selected);
+            }
+            return new ClayTreeState
+            {
+                ExpandedIds = saved.Open.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToHashSet(),
+                SelectedIds = selected > 0 ? [selected.ToString(System.Globalization.CultureInfo.InvariantCulture)] : []
+            };
+        }
+        catch (OperationCanceledException) when (_disposed) { return null; }
+        catch (Microsoft.Data.SqlClient.SqlException) { return null; }
+    }
+
+    async Task IClayTreeStateStore.SaveAsync(string treeId, ClayTreeState state, CancellationToken ct)
+    {
+        if (_disposed || _tree == null || _tree.HasActiveFilter || _tree.QuickSearchText.Length > 0) return;
+        var raw = UserDataEndpoint.SerializeState(_tree.ExpandedIds, state.SelectedIds);
+        await _treeWrites.WaitAsync(ct);
+        try { await EmployeeSearchData.SaveOrganisationStateAsync(Db, _clientId, raw, ct); }
+        catch (InvalidOperationException ex) { Snackbar.Add(ex.Message, Severity.Error); }
+        finally { _treeWrites.Release(); }
     }
 
     private Task SelectDepartmentAsync(ClayTreeNode node)

@@ -158,3 +158,11 @@
     .users-ext-names { grid-template-columns: minmax(0, 1fr); }
     .users-ext-names section > :first-child { margin-bottom: 0; }
 }
+
+.users-tree-icon {
+    width: 16px;
+    height: 16px;
+    margin-inline-end: var(--clay-field-label-gap);
+    vertical-align: middle;
+    object-fit: contain;
+}
