@@ -1,0 +1,53 @@
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Services
+@inject ClayFormWindowService Windows
+@inject IConfiguration Config
+@inject TimeProvider Clock
+
+<MudDialog>
+    <DialogContent>
+        <ClayDropDownList TItem="string" TValue="string" Items="Formats" ValueSelector="@(s => s)"
+                          TextSelector="@(s => s == Formats[0] ? "3×4" : "4,5×6")" Options="_formatOptions" @bind-Value="_format" />
+        <ClayField Options="_color">Цветная</ClayField>
+        <ClayNumber Options="_number" @bind-Value="_count" />
+        @if (_error != null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
+    </DialogContent>
+    <DialogActions>
+        <ClayToolbarButton Options="_preview" OnClick="PreviewAsync" />
+        <ClayToolbarButton Options="_cancel" OnClick="@(() => Dialog.Cancel())" />
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>Код сотрудника.</summary>
+    [Parameter] public int EmployeeId { get; set; }
+    /// <summary>Выбранный оригинал.</summary>
+    [Parameter] public int PhotoId { get; set; }
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = null!;
+    private static readonly string[] Formats = ["Photo3x4Color", "Photo45x6Color"];
+    private readonly ClayDropDownListOptions _formatOptions = new() { Label = "Формат" };
+    private readonly ClayFieldOptions _color = new() { Label = "Цветность" };
+    private readonly ClayNumberOptions _number = new() { Label = "Количество", Min = 1, Precision = 0 };
+    private readonly ClayToolbarButtonOptions _preview = new() { Text = "Предпросмотр", Icon = Icons.Material.Filled.Print };
+    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
+    private decimal? _count = 1;
+    private string _format = Formats[0];
+    private string? _error;
+
+    /// <summary>Ссылка на отчёт по выбранной строке без зависимости от начального phId.</summary>
+    public static string? ReportUrl(string? server, string format, int employee, int photo, decimal? count, DateTime stamp)
+    {
+        if (employee <= 0 || photo <= 0 || count is null or < 1 || count % 1 != 0 || !Formats.Contains(format) ||
+            !Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0) return null;
+        return FormattableString.Invariant($"{server}?/INVENTORY/{format}&rc:parameters=false&rs:ClearSession=true&Id={employee}&phId={photo}&cnt={count:0}&DT={stamp:yyyyMMddHHmmss}");
+    }
+
+    private async Task PreviewAsync()
+    {
+        var url = ReportUrl(Config["URI_report"], _format, EmployeeId, PhotoId, _count, Clock.GetLocalNow().DateTime);
+        if (url == null) _error = "Проверьте параметры печати и адрес сервера отчётов.";
+        else if (!await Windows.OpenAsync(url, $"photos-report-{PhotoId}")) _error = "Браузер заблокировал открытие отчёта.";
+        else Dialog.Close();
+    }
+}
