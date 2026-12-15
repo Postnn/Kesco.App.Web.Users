@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Clayzor.Lib.DALC;
 using Clayzor.Lib.Entities.MedicalTests;
 using Clayzor.Lib.Web.Controls;
@@ -12,15 +13,13 @@ using MudBlazor.Extensions;
 using MudBlazor.Extensions.Options;
 using MudBlazor.Services;
 
-ClayCorporateCulture.Apply();
+var configDirectory = Environment.GetEnvironmentVariable("CLAYZOR_CONFIG");
+ClayCorporateCulture.Apply(configDirectory);
 
 var builder = WebApplication.CreateBuilder(args);
-
-var webConfigPath = Path.Combine(builder.Environment.ContentRootPath, "web.config");
-builder.Configuration.AddWebConfig(webConfigPath);
-builder.Configuration.AddWebConfigUriSettings(webConfigPath);
-builder.Configuration["Sql:UseWindowsImpersonation"] = WebConfigExtensions.ReadAppSettingFromWebConfig("Sql:UseWindowsImpersonation")
-    ?? builder.Configuration["Sql:UseWindowsImpersonation"];
+builder.Configuration.AddClayDeployment(builder.Environment.ContentRootPath, configDirectory)
+    .AddEnvironmentVariables();
+builder.Configuration.RequireConnection(builder.Configuration["ClayGrid:Dynamic:ConnectionStringName"] ?? "DS_user");
 var claySettings = builder.Configuration.BindClaySettings();
 builder.Services.AddSingleton(claySettings);
 DapperColumnMapper.Initialize();
@@ -51,6 +50,13 @@ builder.Services.AddMudExtensions(cfg => cfg.WithDefaultDialogOptions(d =>
     d.AnimateClose = false;
 }));
 builder.Services.AddHttpContextAccessor();
+
+if (builder.Configuration["ClayKeys:Directory"] is { Length: > 0 } keys)
+{
+    builder.Services.AddDataProtection()
+        .PersistKeysToFileSystem(new DirectoryInfo(keys))
+        .SetApplicationName("Kesco.App.Web.Users");
+}
 
 var app = builder.Build();
 if (!app.Environment.IsDevelopment())
