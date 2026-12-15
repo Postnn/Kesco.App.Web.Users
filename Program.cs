@@ -1,3 +1,5 @@
+using Clayzor.Lib.Web.Controls.Components.Presence;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.DataProtection;
 using Clayzor.Lib.DALC;
 using Clayzor.Lib.Entities.MedicalTests;
@@ -28,6 +30,16 @@ builder.Services.AddScoped<ClayErrorService>();
 builder.Services.AddScoped<ISqlErrorHandler>(sp => sp.GetRequiredService<ClayErrorService>());
 builder.Services.AddScoped<DbManager>(sp => new DbManager(claySettings.ConnectionString,
     sp.GetRequiredService<ISqlErrorHandler>(), impersonationIdentityResolver: () => ClaySqlWindowsIdentity.ResolveAsync(sp)));
+DbManager NamedDatabase(IServiceProvider services, string name) =>
+    new(builder.Configuration.RequireConnection(name), services.GetRequiredService<ISqlErrorHandler>(),
+        impersonationIdentityResolver: () => ClaySqlWindowsIdentity.ResolveAsync(services));
+
+builder.Services.AddKeyedScoped<DbManager>("DS_doc", (sp, _) => NamedDatabase(sp, "DS_doc"));
+builder.Services.AddScoped(sp => new Clayzor.Lib.Web.DBSelect.Persons.PersonSelectDataSource(NamedDatabase(sp, "DS_person")));
+builder.Services.AddScoped<Clayzor.Lib.Entities.Inventory.EmployeeAccount>();
+builder.Services.AddClayEntityPresence();
+builder.Services.AddScoped<UsersCircuit>();
+builder.Services.AddScoped<CircuitHandler>(sp => sp.GetRequiredService<UsersCircuit>());
 builder.Services.AddScoped<ClayDbReconnectService>();
 builder.Services.AddScoped<ClayFormWindowService>();
 builder.Services.AddClayTree(builder.Configuration);

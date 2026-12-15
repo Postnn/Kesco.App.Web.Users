@@ -11,6 +11,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.*" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Clayzor.Lib.Web.DBSelect\Clayzor.Lib.Web.DBSelect.csproj" />
     <ProjectReference Include="..\Clayzor.Lib.DALC\Clayzor.Lib.DALC.csproj" />
     <ProjectReference Include="..\Clayzor.Lib.Entities\Clayzor.Lib.Entities.csproj" />
     <ProjectReference Include="..\Clayzor.Lib.Web.Settings\Clayzor.Lib.Web.Settings.csproj" />
