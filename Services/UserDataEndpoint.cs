@@ -72,14 +72,7 @@ public static class UserDataEndpoint
         if (!TryReadState(raw, out var state))
             return Results.BadRequest();
 
-        var canonical = JsonSerializer.Serialize(new
-        {
-            core = new
-            {
-                open = state.Open.Select(Key),
-                selected = state.Selected.Select(Key),
-            },
-        });
+        var canonical = SerializeState(state.Open.Select(Key), state.Selected.Select(Key));
         await EmployeeSearchData.SaveOrganisationStateAsync(db, clid, canonical, ct);
         return Results.Ok();
     }
@@ -125,7 +118,10 @@ public static class UserDataEndpoint
     private static string FirstValue(IQueryCollection query, params string[] keys) =>
         keys.Select(key => query[key].ToString()).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "";
 
-    private static bool TryReadState(string? raw, out LegacyState state)
+    internal static string SerializeState(IEnumerable<string> open, IEnumerable<string> selected) =>
+        JsonSerializer.Serialize(new { core = new { open, selected } });
+
+    internal static bool TryReadState(string? raw, out LegacyState state)
     {
         state = new([], []);
         if (string.IsNullOrWhiteSpace(raw) || raw.Length > MaxStateLength)
@@ -173,7 +169,7 @@ public static class UserDataEndpoint
 
     private static string Key(int id) => id.ToString(CultureInfo.InvariantCulture);
 
-    private sealed record LegacyState(int[] Open, int[] Selected);
+    internal sealed record LegacyState(int[] Open, int[] Selected);
     private sealed record Node(string Id, string Text, string? Status, NodeState State, IReadOnlyList<Node> Children,
         string Type, [property: JsonPropertyName("li_attr")] NodeAttributes Attributes);
     private sealed record NodeState(bool Opened, bool Selected, bool Loaded);
