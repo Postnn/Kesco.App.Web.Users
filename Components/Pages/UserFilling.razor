@@ -1,0 +1,279 @@
+@page "/userFilling.aspx"
+@page "/userFilling"
+@using Clayzor.Lib.Web.Controls.Components.Presence
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Components.Select
+@using Clayzor.Lib.Web.Controls.Services
+@using Clayzor.Lib.Web.DBSelect.Employees
+@using Clayzor.Lib.Web.DBSelect.Documents
+@using Microsoft.Data.SqlClient
+@using Microsoft.AspNetCore.Components.Routing
+@inject DbManager Db
+@inject EmployeeSelectDataSource Employees
+@inject DocumentSelectDataSource Documents
+@inject AuthenticationStateProvider Auth
+@inject NavigationManager Navigation
+@inject IConfiguration Config
+@inject IDialogService Dialogs
+@inject ClayDialogRegistry Registry
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>Замещение сотрудника</PageTitle>
+<NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="BeforeNavigationAsync" />
+<ClayEntityForm Loading="_busy" LoadingText="Замещение сотрудника…">
+    <Toolbar>
+        <ClayToolbar>
+            <ClayToolbarButton Options="_ok" Disabled="@(!CanWrite)" OnClick="@(() => SaveAsync(true))" />
+            <ClayToolbarButton Options="_apply" Disabled="@(!CanWrite || !Dirty)" OnClick="@(() => SaveAsync(false))" />
+            @if (_row?.Id > 0)
+            {
+                <ClayToolbarButton Options="_delete" Disabled="@(!CanWrite)" OnClick="DeleteAsync" />
+            }
+            <ClayToolbarButton Options="_refresh" Disabled="@(_busy || _completed)" OnClick="RefreshAsync" />
+            <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />
+        </ClayToolbar>
+    </Toolbar>
+    <ChildContent>
+        <ClayPresencePanel Target="_presence" />
+        @if (_message != null)
+        {
+            <MudAlert Severity="Severity.Warning" ShowCloseIcon="true" CloseIconClicked="@(() => _message = null)">@_message</MudAlert>
+        }
+        @if (_row != null && _original != null)
+        {
+            <ClayEditorFocusScope @key="_original" Label="Замещение сотрудника" Ready="@(!_busy && !_completed)"
+                                  Inert="@(_busy || _completed)" AdvanceOnEnter="true">
+                <div class="users-replacement">
+                    <div>Замещаемый сотрудник:
+                        <a href="@($"user?id={_row.EmployeeId}")" target="_blank" rel="noopener">@_row.EmployeeName</a>
+                    </div>
+                    <div data-clay-field="StartDate">
+                        <ClayFieldChange Changed="@(_row.StartDate != _original.StartDate)">
+                            <ClayDatePicker @bind-Value="_row.StartDate" Options="_from" />
+                        </ClayFieldChange>
+                    </div>
+                    <div data-clay-field="ReturnDate">
+                        <ClayFieldChange Changed="@(_row.ReturnDate != _original.ReturnDate)">
+                            <ClayDatePicker @bind-Value="_row.ReturnDate" Options="_to" />
+                        </ClayFieldChange>
+                    </div>
+                    <div data-clay-field="DeputyId">
+                        <ClayFieldChange Changed="@(_row.DeputyId != _original.DeputyId)" WatchLookupRaw="true">
+                            <ClaySelect TItem="Employee" TValue="int?" DataSource="Employees" AdvancedSearch="FindDeputyAsync"
+                                        ValueSelector="@(e => (int?)e.Id)" TextSelector="@(e => e.Name)"
+                                        @bind-Value="_row.DeputyId" Options="_deputy" />
+                        </ClayFieldChange>
+                    </div>
+                    <div data-clay-field="DocumentId">
+                        <ClayFieldChange Changed="@(_row.DocumentId != _original.DocumentId)" WatchLookupRaw="true">
+                            <ClaySelect TItem="DocumentLookup" TValue="int?" DataSource="Documents"
+                                        ValueSelector="@(e => (int?)e.Id)" TextSelector="@(e => e.DisplayName)"
+                                        @bind-Value="_row.DocumentId" Options="_basis" />
+                        </ClayFieldChange>
+                    </div>
+                    <div data-clay-field="Notes">
+                        <ClayFieldChange Changed="@(_row.Notes != _original.Notes)">
+                            <ClayTextArea @bind-Value="_row.Notes" Options="_notes" />
+                        </ClayFieldChange>
+                    </div>
+                </div>
+            </ClayEditorFocusScope>
+        }
+    </ChildContent>
+    <Footer>
+        <ClayChanged ChangedById="_original?.ChangedBy" ChangedByName="@_original?.Editor" ChangedAt="_original?.ChangedAt" />
+    </Footer>
+</ClayEntityForm>
+
+@code {
+    private ClayPresenceTarget? _presence;
+    /// <summary>Код замещения.</summary>
+    [SupplyParameterFromQuery] public string? Id { get; set; }
+    /// <summary>Код замещаемого сотрудника.</summary>
+    [SupplyParameterFromQuery] public string? Uid { get; set; }
+    /// <summary>Режим возврата V4.</summary>
+    [SupplyParameterFromQuery(Name = "return")] public string? ReturnMode { get; set; }
+    [Inject(Key = "DS_doc")] private DbManager DocumentDb { get; set; } = null!;
+    private readonly ClayToolbarButtonOptions _ok = new() { Text = "ОК", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled };
+    private readonly ClayToolbarButtonOptions _apply = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
+    private readonly ClayToolbarButtonOptions _delete = new() { Text = "Удалить", Icon = Icons.Material.Filled.Delete };
+    private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
+    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
+    private readonly ClayDatePickerOptions _from = new() { Required = true, Label = "Первый день отсутствия", LabelPlacement = ClayLabelPlacement.Left };
+    private readonly ClayDatePickerOptions _to = new() { Required = true, Label = "День выхода на работу", LabelPlacement = ClayLabelPlacement.Left };
+    private readonly ClaySelectOptions _deputy = new() { Required = true, Label = "Исполняющий обязанности", LabelPlacement = ClayLabelPlacement.Left };
+    private readonly ClaySelectOptions _basis = new() { Required = true, Label = "Документ-основание", LabelPlacement = ClayLabelPlacement.Left };
+    private readonly ClayTextAreaOptions _notes = new() { Required = true, Label = "Примечание", LabelPlacement = ClayLabelPlacement.Left, MaxLength = 300 };
+    private readonly CancellationTokenSource _lifetime = new();
+    private Employee? CurrentUser { get; set; }
+    private EmployeeReplacement? _row, _original;
+    private bool _busy, _completed, _returnPending, _disposed;
+    private string? _message, _focus;
+    private int _revision;
+    private bool CanWrite => !_busy && !_completed && CurrentUser != null && _row != null;
+    private bool Dirty => !_completed && _row != _original;
+
+    /// <inheritdoc />
+    protected override Task OnParametersSetAsync() => ReadAsync();
+
+    private async Task ReadAsync()
+    {
+        var version = ++_revision;
+        _presence = null;
+        _busy = true;
+        _completed = _returnPending = false;
+        _message = _focus = null;
+        _original = _row = null;
+        Documents.PersonId = null;
+        try
+        {
+            if (!int.TryParse(string.IsNullOrEmpty(Id) ? "0" : Id, out var id) || id < 0 ||
+                !int.TryParse(string.IsNullOrEmpty(Uid) ? "0" : Uid, out var uid) || uid < 0 ||
+                id == 0 && uid == 0)
+            {
+                _message = "Неверно переданы параметры. Работа формы невозможна!";
+                return;
+            }
+            var token = _lifetime.Token;
+            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var actor = await Employee.GetCurrentAsync(Db, login, token);
+            var row = actor == null ? null : await EmployeeReplacement.ReadAsync(Db, id, uid == 0 ? null : uid, token);
+            if (version != _revision) return;
+            CurrentUser = actor;
+            if (row == null)
+            {
+                _message = id == 0 ? $"Сотрудник с кодом #{uid} не найден или недоступен" : "Замещение недоступно для указанного сотрудника.";
+                return;
+            }
+            _presence = row.Id == 0 ? null : new ClayPresenceTarget(
+                ClayPresenceKey.Create("inventory", "employee-replacement", row.Id), async (principal, token) =>
+                {
+                    using var independent = Db.CreateIndependent();
+                    var current = await Employee.GetCurrentAsync(independent, principal.Identity?.Name, token);
+                    if (current == null || current.Id != actor?.Id ||
+                        await EmployeeReplacement.ReadAsync(independent, row.Id, row.EmployeeId, token) == null)
+                        return null;
+                    return new ClayPresenceAccess(current.Id, current.Name, ClayPresenceActivity.Editing);
+                });
+            Documents.PersonId = row.PersonId;
+            _original = row;
+            _row = row with { };
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (SqlException) { /* Подробности зарегистрированы DbManager. */ }
+        finally { if (version == _revision) _busy = false; }
+    }
+
+    private async Task<ClaySelectExternalResult<Employee, int?>?> FindDeputyAsync(ClaySelectAdvancedSearchContext context)
+    {
+        var principal = (await Auth.GetAuthenticationStateAsync()).User;
+        if (principal.Identity?.Name is not { Length: > 0 } owner || _disposed) return null;
+        var url = Navigation.ToAbsoluteUri("search?return=1&userstate=1").AbsoluteUri;
+        url = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(url, "search", context.SearchText);
+        var version = _revision;
+        var result = await ClayDialogRequest.OpenAsync(Registry, JS, Navigation, owner, "DeputyId", url, _lifetime.Token);
+        if (version != _revision || result is not { Kind: "select", Value: not null }) return null;
+        using var rows = System.Text.Json.JsonDocument.Parse(result.Value);
+        if (rows.RootElement.GetArrayLength() != 1 ||
+            !int.TryParse(rows.RootElement[0].GetProperty("value").ToString(), out var id)) return null;
+        var employee = await Employees.GetByIdAsync(id, _lifetime.Token);
+        if (employee?.EmploymentStatus != 0 || version != _revision) return null;
+        return ClaySelectExternalResult<Employee, int?>.FromItem(employee);
+    }
+
+    private async Task SaveAsync(bool close, bool delete = false)
+    {
+        if (!CanWrite || _row == null || CurrentUser == null) return;
+        var version = _revision;
+        var snapshot = _row with { };
+        _busy = true;
+        _message = null;
+        try
+        {
+            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            if (version != _revision) return;
+            var problem = await snapshot.SaveAsync(Db, DocumentDb, login, CurrentUser.Id, delete);
+            if (version != _revision) return;
+            if (problem is { } error)
+            {
+                _message = error.Message;
+                _focus = error.Field;
+                return;
+            }
+            _original = snapshot;
+            _completed = true;
+            _returnPending = true;
+        }
+        catch (SqlException) { /* Подробности зарегистрированы DbManager. */ }
+        finally { if (version == _revision) _busy = false; }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (!CanWrite || _row?.Id is not > 0) return;
+        var current = _row;
+        if (await Dialogs.ShowMessageBoxAsync("Удаление замещения", "Вы уверены, что хотите удалить замещение?", "Удалить", "Отмена") == true &&
+            ReferenceEquals(current, _row)) await SaveAsync(true, true);
+    }
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!string.IsNullOrEmpty(_focus))
+        {
+            var field = _focus;
+            _focus = null;
+            await JS.InvokeVoidAsync("clayDialogResult.focus", field);
+        }
+        if (!_returnPending) return;
+        _returnPending = false;
+        if (!await ClayDialogResult.ReturnAsync(JS, Navigation, Config,
+                new[] { new { value = "1", label = "" } }, ReturnMode == "2"))
+        {
+            _message = "Замещение сохранено. Не удалось передать результат в исходное окно.";
+            StateHasChanged();
+        }
+    }
+
+    private async Task<ClayEditorCancelChoice> ChoiceAsync(bool reset)
+    {
+        var dialog = await Dialogs.ShowAsync<ClayEditorCancelDialog>("Отмена изменений",
+            new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = reset });
+        return await dialog.Result is { Canceled: false, Data: ClayEditorCancelChoice choice }
+            ? choice : ClayEditorCancelChoice.Continue;
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_completed) { await JS.InvokeVoidAsync("window.close"); return; }
+        var choice = Dirty ? await ChoiceAsync(true) : ClayEditorCancelChoice.CloseWithoutSaving;
+        if (choice == ClayEditorCancelChoice.Continue) return;
+        if (choice == ClayEditorCancelChoice.ResetAndStay) { await ReadAsync(); return; }
+        _row = _original;
+        await ClayDialogResult.ReturnAsync(JS, Navigation, Config, 0, ReturnMode == "2");
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (!Dirty || await ChoiceAsync(false) == ClayEditorCancelChoice.CloseWithoutSaving)
+            await ReadAsync();
+    }
+
+    private async Task BeforeNavigationAsync(LocationChangingContext context)
+    {
+        if (_busy || Dirty && await ChoiceAsync(false) != ClayEditorCancelChoice.CloseWithoutSaving)
+            context.PreventNavigation();
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _disposed = true;
+        _revision++;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

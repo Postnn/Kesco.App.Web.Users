@@ -34,6 +34,7 @@ DbManager NamedDatabase(IServiceProvider services, string name) =>
     new(builder.Configuration.RequireConnection(name), services.GetRequiredService<ISqlErrorHandler>(),
         impersonationIdentityResolver: () => ClaySqlWindowsIdentity.ResolveAsync(services));
 
+builder.Services.AddKeyedScoped<DbManager>("DS_person", (sp, _) => NamedDatabase(sp, "DS_person"));
 builder.Services.AddKeyedScoped<DbManager>("DS_doc", (sp, _) => NamedDatabase(sp, "DS_doc"));
 builder.Services.AddScoped(sp => new Clayzor.Lib.Web.DBSelect.Persons.PersonSelectDataSource(NamedDatabase(sp, "DS_person")));
 builder.Services.AddScoped<Clayzor.Lib.Entities.Inventory.EmployeeAccount>();
@@ -42,6 +43,13 @@ builder.Services.AddScoped<UsersCircuit>();
 builder.Services.AddScoped<CircuitHandler>(sp => sp.GetRequiredService<UsersCircuit>());
 builder.Services.AddScoped<ClayDbReconnectService>();
 builder.Services.AddScoped<ClayFormWindowService>();
+builder.Services.AddSingleton<ClayDialogRegistry>();
+builder.Services.AddTransient(sp => new Clayzor.Lib.Web.DBSelect.Locations.LocationSelectDataSource(
+    sp.GetRequiredService<Clayzor.Lib.DALC.DbManager>()) { AllOpen = true });
+builder.Services.AddScoped<Clayzor.Lib.Web.DBSelect.Employees.EmployeeSelectDataSource>(sp =>
+    new(sp.GetRequiredService<DbManager>()) { ActiveOnly = true });
+builder.Services.AddTransient(sp => new Clayzor.Lib.Web.DBSelect.Documents.DocumentSelectDataSource(
+    NamedDatabase(sp, "DS_doc")));
 builder.Services.AddClayTree(builder.Configuration);
 var draftSettings = builder.Configuration.BindClayDraftSettings();
 builder.Services.AddSingleton(draftSettings);
@@ -85,6 +93,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 if (draftSettings.Enabled)
     DraftKeyEndpoint.Map(app);
+app.MapClayDialogResult();
+UserRedirector.Map(app);
 UserDataEndpoint.Map(app);
 EmployeePhotoEndpoint.Map(app);
 PhotoUpload.Map(app);
