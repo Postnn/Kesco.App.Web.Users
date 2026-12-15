@@ -1,0 +1,20 @@
+@page "/userExtFields.aspx"
+@page "/userExtFields"
+@using Clayzor.Lib.Web.Controls.Components.Form
+
+<PageTitle>Дополнительные сведения сотрудника</PageTitle>
+@if (int.TryParse(Id, out var key) && key > 0)
+{
+    <EmployeeFieldsEditor @key="key" EmployeeId="key" ReturnId="@ReturnId" />
+}
+else
+{
+    <MudAlert Severity="Severity.Warning">Не указан корректный код сотрудника.</MudAlert>
+}
+
+@code {
+    /// <summary>Код существующего сотрудника.</summary>
+    [SupplyParameterFromQuery] public string? Id { get; set; }
+    /// <summary>Контекст вызывающей формы V4.</summary>
+    [SupplyParameterFromQuery] public string? ReturnId { get; set; }
+}

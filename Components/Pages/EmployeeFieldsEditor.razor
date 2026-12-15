@@ -1,0 +1,184 @@
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Components.Select
+@using Microsoft.AspNetCore.Components.Routing
+@using Clayzor.Lib.Web.Controls.Components.Presence
+@implements IDisposable
+
+<NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="ConfirmNavigationAsync" />
+<CascadingValue Name="EntityFormActions" Value="@FormActions">
+    <ClayEntityForm Loading="@(_initial || _busy)" LoadingText="Загрузка данных сотрудника…">
+        <Toolbar>
+            <ClayToolbar>
+                <ClayToolbarButton Options="_ok" Disabled="@(!CanCommit)" OnClick="@(() => SaveAsync(true))" />
+                <ClayToolbarButton Options="_apply" Disabled="@(!CanCommit || !Dirty)" OnClick="@(() => SaveAsync(false))" />
+                @if (string.IsNullOrEmpty(ReturnId) || ReturnId == "0")
+                {
+                    <ClayToolbarButton Options="_receipt" Disabled="@(_busy || _edit == null || Report == null)" OnClick="OpenReportAsync" />
+                    <ClayToolbarButton Options="_photos" Disabled="@(_busy || _edit == null || Photos == null)" OnClick="OpenPhotosAsync" />
+                }
+                <ClayToolbarButton Options="_refresh" Disabled="@_busy" OnClick="ResetAsync" />
+                <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />
+            </ClayToolbar>
+        </Toolbar>
+        <ChildContent>
+            <ClayPresencePanel Target="_presence" />
+            @if (_message != null)
+            {
+                <MudAlert Severity="Severity.Error" ShowCloseIcon="true" CloseIconClicked="@(() => _message = null)">@_message</MudAlert>
+            }
+            @if (_edit != null && _original != null)
+            {
+                <ClayEditorFocusScope Label="Дополнительные сведения сотрудника" Ready="true" AdvanceOnEnter="true" Inert="@_busy">
+                    <div class="users-ext" data-like-id="USER_20191021">
+                        <div class="users-ext-names">
+                            <section>
+                                <div>
+                                    Поля должны быть заполнены на русском языке@(CountryCaption)
+                                    @if (!_edit.IsGroup && _passport is { CardId: null })
+                                    {
+                                        <div class="mud-error-text" role="status">У физ. лица нет действующих реквизитов</div>
+                                    }
+                                </div>
+                                <ClayFieldChange Changed="@(_edit.Surname != _original.Surname)">
+                                    <ClayText Value="@_edit.Surname" ValueChanged="@(value => RussianAsync(0, value))" Options="@(TextOptions("Фамилия", 50))" />
+                                </ClayFieldChange>
+                                <ClayFieldChange Changed="@(_edit.Given != _original.Given)">
+                                    <ClayText Value="@_edit.Given" ValueChanged="@(value => RussianAsync(1, value))" Options="@(TextOptions("Имя", 50))" />
+                                </ClayFieldChange>
+                                <ClayFieldChange Changed="@(_edit.Patronymic != _original.Patronymic)">
+                                    <ClayText Value="@_edit.Patronymic" ValueChanged="@(value => RussianAsync(2, value))" Options="@(TextOptions("Отчество", 50))" />
+                                </ClayFieldChange>
+                            </section>
+                            <section>
+                                <div>Поля должны быть заполнены на английском языке</div>
+                                <div id="employee-english-0">
+                                    <ClayFieldChange Changed="@(_edit.LastName != _original.LastName)">
+                                        <ClayText Value="@_edit.LastName" ValueChanged="@(value => English(0, value))" Options="@(TextOptions("Last Name", 50))" />
+                                    </ClayFieldChange>
+                                    @if (_passport?.CardId != null && Mismatch(_passport.LastName, _edit.LastName))
+                                    {
+                                        <div class="mud-error-text">Не соответствует физ. лицу</div>
+                                    }
+                                </div>
+                                <div id="employee-english-1">
+                                    <ClayFieldChange Changed="@(_edit.FirstName != _original.FirstName)">
+                                        <ClayText Value="@_edit.FirstName" ValueChanged="@(value => English(1, value))" Options="@(TextOptions("First Name", 50))" />
+                                    </ClayFieldChange>
+                                    @if (_passport?.CardId != null && Mismatch(_passport.FirstName, _edit.FirstName))
+                                    {
+                                        <div class="mud-error-text">Не соответствует физ. лицу</div>
+                                    }
+                                </div>
+                                <div id="employee-english-2">
+                                    <ClayFieldChange Changed="@(_edit.MiddleName != _original.MiddleName)">
+                                        <ClayText Value="@_edit.MiddleName" ValueChanged="@(value => English(2, value))" Options="@(TextOptions("Middle Name", 50))" />
+                                    </ClayFieldChange>
+                                    @if (_passport?.CardId != null && Mismatch(_passport.MiddleName, _edit.MiddleName))
+                                    {
+                                        <div class="mud-error-text">Не соответствует физ. лицу</div>
+                                    }
+                                </div>
+                            </section>
+                            @if (!_edit.IsGroup)
+                            {
+                                <section>
+                                    <div>Поля должны быть заполнены как в национальном паспорте</div>
+                                    <ClayText Value="@_passport?.Surname" Options="@(PassportOptions("Фамилия"))" />
+                                    <ClayText Value="@_passport?.Given" Options="@(PassportOptions("Имя"))" />
+                                    <ClayText Value="@_passport?.Patronymic" Options="@(PassportOptions("Отчество"))" />
+                                </section>
+                            }
+                        </div>
+                        @if (!_edit.IsGroup && !_passportFailed)
+                        {
+                            @if (_passport == null && _edit.Status != 3)
+                            {
+                                <div class="mud-error-text" role="status">В справочнике лиц отсутствует информация об этом сотруднике!</div>
+                            }
+                            else if (_passport != null)
+                            {
+                                <ClayField Options="@(Field("Страна регистрации"))">@DossierValue(_passport.Country, "У физ.лица не указана страна регистрации")</ClayField>
+                                <ClayField Options="@(Field("Дата рождения"))">@DossierValue(_passport.BirthDate?.ToString("dd.MM.yyyy"), "У физ.лица не указана дата рождения")</ClayField>
+                                @if (_passport.ShowTax)
+                                {
+                                    <ClayField Options="@(Field("ИНН"))">@DossierValue(_passport.TaxId, "У физ.лица не указан ИНН")</ClayField>
+                                }
+                            }
+                        }
+                        <div class="users-ext-status">
+                            <ClayFieldChange Changed="@(_edit.Status != _original.Status)">
+                                <ClayDropDownList TItem="string" TValue="int?" Items="Statuses" ValueSelector="@(s => Array.IndexOf(Statuses, s))"
+                                    TextSelector="@(s => s)" @bind-Value="_edit.Status" Options="@_statusOptions" />
+                            </ClayFieldChange>
+                        </div>
+                        <ClayField Options="@(Field("GUID"))">@_edit.Guid</ClayField>
+                        <div class="users-ext-login">
+                            <div class="users-ext-short">
+                                <ClayFieldChange Changed="@(_edit.Login != _original.Login)">
+                                    <ClayText Value="@_edit.Login" ValueChanged="@(value => _edit.Login = value)" Options="@(TextOptions("Login", 32))" />
+                                </ClayFieldChange>
+                            </div>
+                            @if (_original.AccountDisabled.HasValue || !string.IsNullOrEmpty(_edit.Login))
+                            {
+                                <ClayFieldChange Changed="@(_edit.AccountDisabled != _original.AccountDisabled)">
+                                    <ClayCheckbox State="@(_edit.AccountDisabled == true)"
+                                        StateChanged="@(value => _edit.AccountDisabled = value)" Label="Учётная запись отключена" />
+                                </ClayFieldChange>
+                            }
+                            @if (_account?.CanUnlock == true)
+                            {
+                                <ClayToolbarButton Options="_unlock" Disabled="@_busy" OnClick="UnlockAsync" />
+                            }
+                        </div>
+                        @if (_account?.Warning != null || _lines.Count > 0)
+                        {
+                            <div class="users-ext-account" role="status">
+                                @if (_account?.Warning != null)
+                                {
+                                    <div>@_account.Warning</div>
+                                }
+                                @foreach (var line in _lines)
+                                {
+                                    <div class="@(line.Warning ? "mud-warning-text" : null)">@line.Text</div>
+                                }
+                            </div>
+                        }
+                        <div class="users-ext-short">
+                            <ClayFieldChange Changed="@(_edit.DisplayName != _original.DisplayName)">
+                                <ClayText Value="@_edit.DisplayName" ValueChanged="@(value => _edit.DisplayName = value)" Options="@(TextOptions("Display name", 50))" />
+                            </ClayFieldChange>
+                        </div>
+                        <ClayField Options="@(Field("Path"))">@_account?.Ou</ClayField>
+                        <ClayField Options="@(Field("e-Mail"))">@_edit.Email</ClayField>
+                        <div class="users-ext-language">
+                            <ClayFieldChange Changed="@(_edit.Language != _original.Language)">
+                                <ClayDropDownList TItem="string" TValue="string" Items="Languages" ValueSelector="@(s => s)"
+                                    TextSelector="@(s => s)" @bind-Value="_edit.Language" Options="_languageOptions" />
+                            </ClayFieldChange>
+                        </div>
+                        <div class="users-ext-wide">
+                            <ClayFieldChange Changed="@(_edit.Folder != _original.Folder)">
+                                <ClayText Value="@_edit.Folder" ValueChanged="@(value => _edit.Folder = value)" Options="@(TextOptions("Личная папка", 80))" />
+                            </ClayFieldChange>
+                            <ClayFieldChange Changed="@(_edit.OrganizationId != _original.OrganizationId)">
+                                <ClaySelect TItem="PersonLookup" TValue="int?" DataSource="Persons" SelectedItem="_organization" ValueSelector="@(p => (int?)p.Id)"
+                                    TextSelector="@(p => p.Name)" @bind-Value="_edit.OrganizationId" Options="_organizationOptions" />
+                            </ClayFieldChange>
+                            <ClayFieldChange Changed="@(_edit.Notes != _original.Notes)">
+                                <ClayText @bind-Value="_edit.Notes" Options="@(TextOptions("Примечания", 300))" />
+                            </ClayFieldChange>
+                        </div>
+                    </div>
+                </ClayEditorFocusScope>
+            }
+        </ChildContent>
+        <Footer>
+            <ClayChanged ChangedById="_original?.ChangedById" ChangedByName="@_original?.ChangedBy" ChangedAt="_original?.ChangedAt" />
+        </Footer>
+    </ClayEntityForm>
+</CascadingValue>
+
+@code {
+    private RenderFragment FormActions => @<ClayFormActions Form="_help" />;
+}
