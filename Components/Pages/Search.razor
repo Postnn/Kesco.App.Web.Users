@@ -157,6 +157,7 @@
     private IReadOnlyList<EmployeeSearchRow> _rows = [];
     private string? _search;
     private string? _requestId;
+    private bool _legacyCallback;
     private string? _userState;
     private int[] _initialSelection = [];
     private int? _department;
@@ -184,6 +185,7 @@
         var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
         _returnMode = query.GetValueOrDefault("return").ToString() switch { "1" => 1, "2" => 2, _ => 0 };
         _requestId = query.GetValueOrDefault("requestId").ToString();
+        _legacyCallback = string.IsNullOrEmpty(_requestId) && (query.ContainsKey("callbackUrl") || query.ContainsKey("callbackkey"));
         _userState = query.GetValueOrDefault("userstate").ToString();
         _clientId = int.TryParse(query.GetValueOrDefault("clid"), out var clientId) && clientId >= 0 ? clientId : 0;
         _search = query.GetValueOrDefault("search").ToString();
@@ -346,7 +348,9 @@
     private Task SelectAsync(EmployeeSearchRow row)
     {
         if (_returnMode == 1)
-            return ReturnAsync(row.Id);
+            return _legacyCallback
+                ? ReturnAsync(new[] { new { value = row.Id, label = row.Name } })
+                : ReturnAsync(row.Id);
         if (_returnMode == 2 && _selectionReady && !_selected.Any(item => item.Id == row.Id))
             _selected.Add(new EmployeeSearchName { Id = row.Id, Name = row.Name });
         return Task.CompletedTask;
@@ -359,7 +363,7 @@
     {
         if (_returning || _disposed)
             return;
-        if (string.IsNullOrWhiteSpace(_requestId))
+        if (!_legacyCallback && string.IsNullOrWhiteSpace(_requestId))
         {
             Snackbar.Add("Идентификатор запроса возврата не задан", Severity.Error);
             return;
@@ -368,7 +372,10 @@
         _returning = true;
         try
         {
-            if (!await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _requestId, value))
+            var sent = _legacyCallback
+                ? await ClayDialogResult.ReturnAsync(JS, Navigation, Configuration, value, _returnMode == 2)
+                : await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _requestId, value);
+            if (!sent)
             {
                 _returning = false;
                 Snackbar.Add("Не удалось вернуть значение в форму-источник", Severity.Error);
@@ -380,7 +387,7 @@
         }
     }
 
-    private Task CancelAsync() => JS.InvokeVoidAsync("claySelectAdvancedSearch.close").AsTask();
+    private Task CancelAsync() => _legacyCallback ? ReturnAsync(0) : JS.InvokeVoidAsync("claySelectAdvancedSearch.close").AsTask();
 
     private static ClayGridOptions GridOptions(string id) => new()
     {

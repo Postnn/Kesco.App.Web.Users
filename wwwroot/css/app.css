@@ -222,3 +222,13 @@
 .users-photo-file input { max-width: 100%; }
 #users-photos :is(th,td) { text-align: center; }
 #users-photos :is(th,td):first-child { width: 1%; white-space: nowrap; }
+
+.users-replacement {
+    --clay-field-label-width: 17em;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--clay-form-row-gap);
+    max-width: 47em;
+    margin-block: .5em;
+}
+.users-replacement > :first-child { margin-bottom: .5em; }

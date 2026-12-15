@@ -1,0 +1,233 @@
+@page "/Location.aspx"
+@page "/Location"
+@using Clayzor.Lib.Web.Controls.Components.Presence
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Components.Select
+@using Clayzor.Lib.Web.Controls.Services
+@using Microsoft.Data.SqlClient
+@using Microsoft.AspNetCore.Components.Routing
+@inject DbManager Db
+@inject AuthenticationStateProvider Auth
+@inject NavigationManager Navigation
+@inject IConfiguration Config
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+
+@inject Clayzor.Lib.Web.DBSelect.Locations.LocationSelectDataSource Locations
+<PageTitle>Рабочее место сотрудника</PageTitle>
+<NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="BeforeNavigationAsync" />
+<ClayEntityForm Loading="_busy" LoadingText="Рабочее место…">
+    <Toolbar>
+        <ClayToolbar>
+            <ClayToolbarButton Options="_ok" Disabled="@(!Ready)" OnClick="@(() => SubmitAsync(false))" />
+            <ClayToolbarButton Options="_apply" Disabled="@(!Ready || !Dirty)" OnClick="@(() => SubmitAsync(false))" />
+            @if (_source.HasValue)
+            {
+                <ClayToolbarButton Options="_delete" Disabled="@(!Ready || _row!.Protected)" OnClick="@(() => SubmitAsync(true))" />
+            }
+            <ClayToolbarButton Options="_refresh" Disabled="@(_busy || _completed)" OnClick="RefreshAsync" />
+            <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />
+        </ClayToolbar>
+    </Toolbar>
+    <ChildContent>
+        <ClayPresencePanel Target="_presence" />
+        @if (_message != null)
+        {
+            <MudAlert Severity="Severity.Warning" ShowCloseIcon="true" CloseIconClicked="@(() => _message = null)">@_message</MudAlert>
+        }
+        @if (_row != null)
+        {
+            <ClayEditorFocusScope Label="Рабочее место сотрудника" Ready="@Ready" Inert="@(!Ready)" AdvanceOnEnter="true">
+                <div class="users-replacement">
+                    <div>@_row.Name</div>
+                    <div data-clay-field="Workplace">
+                        <ClayFieldChange Changed="@Dirty">
+                            <ClaySelect TItem="LocationLookup" TValue="int?" DataSource="Locations"
+                                ValueSelector="@(e => (int?)e.Id)" TextSelector="@(e => e.Name)"
+                                Value="_target" ValueChanged="SelectAsync" Options="_options" />
+                        </ClayFieldChange>
+                        @if (_preview?.Computer == true)
+                        {
+                            <MudIcon Class="@(_preview.Organized ? null : "mud-text-disabled")" Icon="@Icons.Material.Filled.Laptop" Color="@(_preview.Organized ? Color.Primary : Color.Secondary)"
+                                Title="@(_preview.Organized ? "Работа организована" : "Работа не организована")" />
+                        }
+                    </div>
+                    @if (_row.Protected)
+                    {
+                        <MudAlert Severity="Severity.Warning">Нельзя снять последнего сотрудника с организованного рабочего места.</MudAlert>
+                    }
+                </div>
+            </ClayEditorFocusScope>
+        }
+    </ChildContent>
+    <Footer>
+        <ClayChanged ChangedById="_row?.ChangedBy" ChangedByName="@_row?.Editor" ChangedAt="_row?.ChangedAt" />
+    </Footer>
+</ClayEntityForm>
+
+@code {
+    private ClayPresenceTarget? _presence;
+    /// <summary>Сотрудник.</summary>
+    [SupplyParameterFromQuery] public string? Id { get; set; }
+    /// <summary>Исходное рабочее место.</summary>
+    [SupplyParameterFromQuery] public string? IdLoc { get; set; }
+    /// <summary>Режим возврата.</summary>
+    [SupplyParameterFromQuery(Name = "return")] public string? ReturnMode { get; set; }
+    private readonly ClayToolbarButtonOptions _ok = new() { Text = "ОК", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled };
+    private readonly ClayToolbarButtonOptions _apply = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
+    private readonly ClayToolbarButtonOptions _delete = new() { Text = "Удалить", Icon = Icons.Material.Filled.Delete };
+    private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
+    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
+    private readonly ClaySelectOptions _options = new() { AutoSelectSingle = true, Label = "Рабочее место", Required = true, LabelPlacement = ClayLabelPlacement.Left };
+    private EmployeeWorkplace? _row, _preview;
+    private int _employee, _revision, _actor;
+    private int? _source, _target;
+    private string? _message, _result;
+    private bool _busy, _completed, _focus;
+    private bool Dirty => !_completed && _target != _source;
+    private bool Ready => !_busy && !_completed && _row != null;
+
+    /// <inheritdoc />
+    protected override Task OnParametersSetAsync() => ReadAsync();
+
+    private async Task ReadAsync()
+    {
+        var version = ++_revision;
+        _presence = null;
+        _busy = true;
+        _row = _preview = null;
+        _source = _target = null;
+        _message = _result = null;
+        _completed = false;
+        try
+        {
+            if (!int.TryParse(Id, out _employee) || _employee <= 0 ||
+                !int.TryParse(string.IsNullOrEmpty(IdLoc) ? "0" : IdLoc, out var source) || source < 0)
+            {
+                _message = "Неверно переданы параметры. Работа формы невозможна!";
+                return;
+            }
+            _source = _target = source == 0 ? null : source;
+            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var actor = await Employee.GetCurrentAsync(Db, login);
+            if (version != _revision) return;
+            var row = actor == null ? null : await EmployeeWorkplace.ReadAsync(Db, _employee, _source, _target);
+            if (version != _revision) return;
+            _actor = actor?.Id ?? 0;
+            _row = _preview = row;
+            var employee = _employee;
+            _presence = row == null || source == 0 ? null : new ClayPresenceTarget(
+                ClayPresenceKey.Create("inventory", "employee-workplace", employee, source), async (principal, token) =>
+                {
+                    using var independent = Db.CreateIndependent();
+                    var current = await Employee.GetCurrentAsync(independent, principal.Identity?.Name, token);
+                    if (current == null || current.Id != actor?.Id ||
+                        await EmployeeWorkplace.ReadAsync(independent, employee, source, source) == null)
+                        return null;
+                    return new ClayPresenceAccess(current.Id, current.Name, ClayPresenceActivity.Editing);
+                });
+            if (row == null) _message = "Сотрудник или рабочее место недоступны.";
+        }
+        catch (SqlException) { /* ClayErrorBar */ }
+        finally { if (version == _revision) _busy = false; }
+    }
+
+    private async Task SelectAsync(int? value)
+    {
+        if (!Ready) return;
+        _target = value;
+        _preview = null;
+        var version = _revision;
+        try
+        {
+            var row = await EmployeeWorkplace.ReadAsync(Db, _employee, _source, value);
+            if (version == _revision && _target == value) _preview = row;
+        }
+        catch (SqlException) { /* ClayErrorBar */ }
+    }
+
+    private async Task SubmitAsync(bool delete)
+    {
+        if (!Ready || delete && _source == null) return;
+        _message = null;
+        if (!delete && _target is not > 0)
+        {
+            _message = "Для сохранения необходимо выбрать рабочее место.";
+            _focus = true;
+            return;
+        }
+        var version = _revision;
+        _busy = true;
+        try
+        {
+            var state = await EmployeeWorkplace.ReadAsync(Db, _employee, _source, delete ? null : _target);
+            if (version != _revision) return;
+            if (state == null || state.ChangedAt != _row!.ChangedAt)
+            {
+                _message = "Назначение изменено или недоступно. Обновите форму.";
+                return;
+            }
+            var check = state.Check();
+            if (check.Blocked) { _message = check.Message; return; }
+            if (!check.Unchanged)
+            {
+                if (check.Message != null && await Dialogs.ShowMessageBoxAsync("Рабочее место", check.Message, "Да", "Нет") != true) return;
+                var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+                if (version != _revision) return;
+                var saved = await state.SaveAsync(Db, login, _actor, check.Message != null);
+                if (version != _revision) return;
+                if (!saved) { _message = "Условия назначения изменились. Обновите форму."; return; }
+            }
+            _completed = true;
+            _result = check.Unchanged ? "0" : "1";
+        }
+        catch (SqlException) { /* ClayErrorBar */ }
+        finally { if (version == _revision) _busy = false; }
+    }
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focus) { _focus = false; await JS.InvokeVoidAsync("clayDialogResult.focus", "Workplace"); }
+        if (_result is not { } value) return;
+        _result = null;
+        if (!await ClayDialogResult.ReturnAsync(JS, Navigation, Config, new[] { new { value, label = "" } }, ReturnMode == "2"))
+        {
+            _message = "Не удалось передать результат в исходное окно.";
+            StateHasChanged();
+        }
+    }
+
+    private async Task<ClayEditorCancelChoice> ChoiceAsync(bool reset)
+    {
+        var dialog = await Dialogs.ShowAsync<ClayEditorCancelDialog>("Отмена изменений",
+            new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = reset });
+        return await dialog.Result is { Canceled: false, Data: ClayEditorCancelChoice choice }
+            ? choice : ClayEditorCancelChoice.Continue;
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_completed) { await JS.InvokeVoidAsync("window.close"); return; }
+        var choice = Dirty ? await ChoiceAsync(true) : ClayEditorCancelChoice.CloseWithoutSaving;
+        if (choice == ClayEditorCancelChoice.Continue) return;
+        if (choice == ClayEditorCancelChoice.ResetAndStay) { await ReadAsync(); return; }
+        _target = _source;
+        await ClayDialogResult.ReturnAsync(JS, Navigation, Config, 0, ReturnMode == "2");
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (!Dirty || await ChoiceAsync(false) == ClayEditorCancelChoice.CloseWithoutSaving)
+            await ReadAsync();
+    }
+
+    private async Task BeforeNavigationAsync(LocationChangingContext context)
+    {
+        if (_busy || Dirty && await ChoiceAsync(false) != ClayEditorCancelChoice.CloseWithoutSaving)
+            context.PreventNavigation();
+    }
+
+}
