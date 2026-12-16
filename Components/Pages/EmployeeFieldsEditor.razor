@@ -7,7 +7,8 @@
 
 <NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="ConfirmNavigationAsync" />
 <CascadingValue Name="EntityFormActions" Value="@FormActions">
-    <ClayEntityForm Loading="@(_initial || _busy)" LoadingText="Загрузка данных сотрудника…">
+    <ClayEntityForm Changed="@(new ClayChangeInfo(_original?.ChangedById, _original?.ChangedBy, _original?.ChangedAt))"
+                    Loading="@(_initial || _busy)" LoadingText="Загрузка данных сотрудника…">
         <Toolbar>
             <ClayToolbar>
                 <ClayToolbarButton Options="_ok" Disabled="@(!CanCommit)" OnClick="@(() => SaveAsync(true))" />
@@ -173,9 +174,6 @@
                 </ClayEditorFocusScope>
             }
         </ChildContent>
-        <Footer>
-            <ClayChanged ChangedById="_original?.ChangedById" ChangedByName="@_original?.ChangedBy" ChangedAt="_original?.ChangedAt" />
-        </Footer>
     </ClayEntityForm>
 </CascadingValue>
 

@@ -15,7 +15,8 @@
 @implements IDisposable
 
 <PageTitle>Фотографии сотрудника</PageTitle>
-<ClayEntityForm Loading="_busy" LoadingText="Загрузка фотографий…">
+<ClayEntityForm Changed="@(new ClayChangeInfo(_latest?.ChangedBy, _latest?.Editor, _latest?.ChangedAt))"
+                Loading="_busy" LoadingText="Загрузка фотографий…">
     <Toolbar>
         <ClayToolbar>
             @if (_album is { CanAdd: true, IsGroup: false })
@@ -69,9 +70,6 @@
             }
         }
     </ChildContent>
-    <Footer>
-        <ClayChanged ChangedById="_latest?.ChangedBy" ChangedByName="@_latest?.Editor" ChangedAt="_latest?.ChangedAt" />
-    </Footer>
 </ClayEntityForm>
 
 @code {

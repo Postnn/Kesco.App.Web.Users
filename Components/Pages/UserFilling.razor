@@ -23,7 +23,8 @@
 
 <PageTitle>Замещение сотрудника</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="BeforeNavigationAsync" />
-<ClayEntityForm Loading="_busy" LoadingText="Замещение сотрудника…">
+<ClayEntityForm Changed="@(new ClayChangeInfo(_original?.ChangedBy, _original?.Editor, _original?.ChangedAt))"
+                Loading="_busy" LoadingText="Замещение сотрудника…">
     <Toolbar>
         <ClayToolbar>
             <ClayToolbarButton Options="_ok" Disabled="@(!CanWrite)" OnClick="@(() => SaveAsync(true))" />
@@ -83,9 +84,6 @@
             </ClayEditorFocusScope>
         }
     </ChildContent>
-    <Footer>
-        <ClayChanged ChangedById="_original?.ChangedBy" ChangedByName="@_original?.Editor" ChangedAt="_original?.ChangedAt" />
-    </Footer>
 </ClayEntityForm>
 
 @code {

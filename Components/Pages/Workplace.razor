@@ -18,7 +18,8 @@
 @inject Clayzor.Lib.Web.DBSelect.Locations.LocationSelectDataSource Locations
 <PageTitle>Рабочее место сотрудника</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="BeforeNavigationAsync" />
-<ClayEntityForm Loading="_busy" LoadingText="Рабочее место…">
+<ClayEntityForm Changed="@(new ClayChangeInfo(_row?.ChangedBy, _row?.Editor, _row?.ChangedAt))"
+                Loading="_busy" LoadingText="Рабочее место…">
     <Toolbar>
         <ClayToolbar>
             <ClayToolbarButton Options="_ok" Disabled="@(!Ready)" OnClick="@(() => SubmitAsync(false))" />
@@ -62,9 +63,6 @@
             </ClayEditorFocusScope>
         }
     </ChildContent>
-    <Footer>
-        <ClayChanged ChangedById="_row?.ChangedBy" ChangedByName="@_row?.Editor" ChangedAt="_row?.ChangedAt" />
-    </Footer>
 </ClayEntityForm>
 
 @code {
