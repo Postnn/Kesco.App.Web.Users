@@ -93,7 +93,7 @@
 
                 @if (_returnMode == 2)
                 {
-                    <section class="clay-search-selection" aria-label="Выбранные сотрудники">
+                    <section class="clay-search-selection users-selected-employees" aria-label="Выбранные сотрудники">
                         <ClayGrid TEntity="EmployeeSearchName" Items="@(_selected.ToArray())" Options="SelectionOptions">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
@@ -106,7 +106,7 @@
                                             OnClick="@(() => _selected.RemoveAll(item => item.Id == row.Id))" />
                             </RowActions>
                         </ClayGrid>
-                        <div class="clay-search-selection-actions">
+                        <div class="clay-search-selection-actions users-selection-actions">
                             <ClayToolbarButton Options="SaveOptions" OnClick="ReturnSelectionAsync" Disabled="@(_returning || !_selectionReady)" />
                             <ClayToolbarButton Options="CancelOptions" OnClick="CancelAsync" Disabled="_returning" />
                         </div>
