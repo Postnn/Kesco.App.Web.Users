@@ -22,19 +22,6 @@
 <PageTitle>Поиск сотрудников</PageTitle>
 
 <ClaySearchPage Title="Сотрудники" Class="users-search-layout">
-    <Commands>
-        <div class="clay-search-controls">
-            <div class="clay-search-entry">
-                <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchTextAsync" />
-                <div class="clay-search-input users-search-input" @onkeydown="SearchKeyAsync">
-                    <ClayText @bind-Value="_search" Options="SearchOptions" />
-                </div>
-            </div>
-            <ClayCheckbox State="_includeChildren" StateChanged="SetIncludeChildrenAsync" Disabled="@(!_showTree)"
-                          Label="включая сотрудников подчинённых подразделений" />
-        </div>
-    </Commands>
-    <ChildContent>
     <ClayTreePanel TreeLabel="Организации">
         <Tree>
             @if (_showTree)
@@ -51,45 +38,57 @@
         </Tree>
         <Details>
             <div class="clay-search-results">
-                @if (_hasQuery)
-                {
-                    <section class="clay-search-matches" aria-label="@_gridTitle">
-                        <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="_rows" Options="_resultsOptions"
-                                  Loading="_loading" RowActions="ResultActions">
-                            <ColumnDefs>
-                                <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
-                                @if (_showShared)
-                                {
-                                    <ClayColumnDef ColumnId="2" SqlName="SharedName" DisplayName="Группа посменной работы" />
-                                }
-                            </ColumnDefs>
-                            <Columns>
-                                <ClayColumn TEntity="EmployeeSearchRow" ColumnId="1">
-                                    <CellTemplate>
-                                        <a href="@EmployeeUrl(context.Item.Id)" target="_blank" rel="noopener"
-                                           @onclick:preventDefault @onclick="@(() => OpenEmployeeAsync(context.Item.Id))">@context.Item.Name</a>
-                                    </CellTemplate>
-                                </ClayColumn>
-                                @if (_showShared)
-                                {
-                                    <ClayColumn TEntity="EmployeeSearchRow" ColumnId="2">
+                <MudPaper Class="clay-search-panel pa-4" Elevation="1">
+                    <div class="clay-search-controls">
+                        <div class="clay-search-entry">
+                            <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchTextAsync" />
+                            <div class="clay-search-input users-search-input" @onkeydown="SearchKeyAsync">
+                                <ClayText @bind-Value="_search" Options="SearchOptions" />
+                            </div>
+                        </div>
+                        <ClayCheckbox State="_includeChildren" StateChanged="SetIncludeChildrenAsync" Disabled="@(!_showTree)"
+                                      Label="включая сотрудников подчинённых подразделений" />
+                    </div>
+                    @if (_hasQuery)
+                    {
+                        <section class="clay-search-matches" aria-label="@_gridTitle">
+                            <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="_rows" Options="_resultsOptions"
+                                      Loading="_loading" RowActions="ResultActions">
+                                <ColumnDefs>
+                                    <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
+                                    @if (_showShared)
+                                    {
+                                        <ClayColumnDef ColumnId="2" SqlName="SharedName" DisplayName="Группа посменной работы" />
+                                    }
+                                </ColumnDefs>
+                                <Columns>
+                                    <ClayColumn TEntity="EmployeeSearchRow" ColumnId="1">
                                         <CellTemplate>
-                                            @if (context.Item.SharedId is int id && !string.IsNullOrEmpty(context.Item.SharedName))
-                                            {
-                                                <a href="@EmployeeUrl(id)" target="_blank" rel="noopener"
-                                                   @onclick:preventDefault @onclick="@(() => OpenEmployeeAsync(id))">@context.Item.SharedName</a>
-                                            }
-                                            else
-                                            {
-                                                @context.Item.SharedName
-                                            }
+                                            <a href="@EmployeeUrl(context.Item.Id)" target="_blank" rel="noopener"
+                                               @onclick:preventDefault @onclick="@(() => OpenEmployeeAsync(context.Item.Id))">@context.Item.Name</a>
                                         </CellTemplate>
                                     </ClayColumn>
-                                }
-                            </Columns>
-                        </ClayGrid>
-                    </section>
-                }
+                                    @if (_showShared)
+                                    {
+                                        <ClayColumn TEntity="EmployeeSearchRow" ColumnId="2">
+                                            <CellTemplate>
+                                                @if (context.Item.SharedId is int id && !string.IsNullOrEmpty(context.Item.SharedName))
+                                                {
+                                                    <a href="@EmployeeUrl(id)" target="_blank" rel="noopener"
+                                                       @onclick:preventDefault @onclick="@(() => OpenEmployeeAsync(id))">@context.Item.SharedName</a>
+                                                }
+                                                else
+                                                {
+                                                    @context.Item.SharedName
+                                                }
+                                            </CellTemplate>
+                                        </ClayColumn>
+                                    }
+                                </Columns>
+                            </ClayGrid>
+                        </section>
+                    }
+                </MudPaper>
 
                 @if (_returnMode == 2)
                 {
@@ -115,7 +114,6 @@
             </div>
         </Details>
     </ClayTreePanel>
-    </ChildContent>
 </ClaySearchPage>
 
 @code {
@@ -145,7 +143,7 @@
         PersistExpandedState = true, ShowLines = true, PanelTitle = "Организации", AccessibleLabel = "Организации",
         FilterColumns = [new() { SqlName = "Name", DisplayName = "Организация или подразделение", ColumnType = ColumnType.Text }],
     };
-    private readonly ClayGridOptions _resultsOptions = GridOptions("users-search-grid");
+    private readonly ClayGridOptions _resultsOptions = GridOptions("users-search-grid", "clay-search-embedded");
     private static readonly ClayGridOptions SelectionOptions = GridOptions("users-selected-grid");
     private readonly List<EmployeeSearchName> _selected = [];
     private readonly CancellationTokenSource _lifetime = new();
@@ -384,9 +382,9 @@
 
     private Task CancelAsync() => _legacyCallback ? ReturnAsync(0) : JS.InvokeVoidAsync("claySelectAdvancedSearch.close").AsTask();
 
-    private static ClayGridOptions GridOptions(string id) => new()
+    private static ClayGridOptions GridOptions(string id, string? css = null) => new()
     {
-        Id = id, ShowToolbar = false, ShowPagination = false, ShowAddButton = false,
+        Id = id, Class = css, ShowToolbar = false, ShowPagination = false, ShowAddButton = false,
         AllowSorting = false, AllowColumnReorder = false, AutoHeight = true, EnableValueFilter = false,
     };
 
