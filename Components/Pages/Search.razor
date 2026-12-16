@@ -21,26 +21,21 @@
 
 <PageTitle>Поиск сотрудников</PageTitle>
 
-<div class="inventory-list-page users-search-layout">
-    <ClayTreePanel TreeLabel="Организации">
-        <TreeHeader>
-            <h1 class="users-search-title">Сотрудники</h1>
-        </TreeHeader>
-        <DetailsHeader>
-            <div class="users-search-header">
-                <div class="users-search-controls">
-                    <div class="users-search-entry">
-                        <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchTextAsync" />
-                        <div class="users-search-input" @onkeydown="SearchKeyAsync">
-                            <ClayText @bind-Value="_search" Options="SearchOptions" />
-                        </div>
-                    </div>
-                    <ClayCheckbox State="_includeChildren" StateChanged="SetIncludeChildrenAsync" Disabled="@(!_showTree)"
-                                  Label="включая сотрудников подчинённых подразделений" />
+<ClaySearchPage Title="Сотрудники" Class="users-search-layout">
+    <Commands>
+        <div class="clay-search-controls">
+            <div class="clay-search-entry">
+                <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchTextAsync" />
+                <div class="clay-search-input users-search-input" @onkeydown="SearchKeyAsync">
+                    <ClayText @bind-Value="_search" Options="SearchOptions" />
                 </div>
-                @EntityFormActions
             </div>
-        </DetailsHeader>
+            <ClayCheckbox State="_includeChildren" StateChanged="SetIncludeChildrenAsync" Disabled="@(!_showTree)"
+                          Label="включая сотрудников подчинённых подразделений" />
+        </div>
+    </Commands>
+    <ChildContent>
+    <ClayTreePanel TreeLabel="Организации">
         <Tree>
             @if (_showTree)
             {
@@ -55,10 +50,10 @@
             }
         </Tree>
         <Details>
-            <div class="users-search-results">
+            <div class="clay-search-results">
                 @if (_hasQuery)
                 {
-                    <section class="users-search-matches" aria-label="@_gridTitle">
+                    <section class="clay-search-matches" aria-label="@_gridTitle">
                         <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="_rows" Options="_resultsOptions"
                                   Loading="_loading" RowActions="ResultActions">
                             <ColumnDefs>
@@ -98,7 +93,7 @@
 
                 @if (_returnMode == 2)
                 {
-                    <section class="users-selected-employees" aria-label="Выбранные сотрудники">
+                    <section class="clay-search-selection" aria-label="Выбранные сотрудники">
                         <ClayGrid TEntity="EmployeeSearchName" Items="@(_selected.ToArray())" Options="SelectionOptions">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
@@ -111,7 +106,7 @@
                                             OnClick="@(() => _selected.RemoveAll(item => item.Id == row.Id))" />
                             </RowActions>
                         </ClayGrid>
-                        <div class="users-selection-actions">
+                        <div class="clay-search-selection-actions">
                             <ClayToolbarButton Options="SaveOptions" OnClick="ReturnSelectionAsync" Disabled="@(_returning || !_selectionReady)" />
                             <ClayToolbarButton Options="CancelOptions" OnClick="CancelAsync" Disabled="_returning" />
                         </div>
@@ -120,10 +115,10 @@
             </div>
         </Details>
     </ClayTreePanel>
-</div>
+    </ChildContent>
+</ClaySearchPage>
 
 @code {
-    [CascadingParameter(Name = "EntityFormActions")] private RenderFragment? EntityFormActions { get; set; }
 
     private static readonly ClayTextOptions SearchOptions = new()
     {
