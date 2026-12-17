@@ -36,7 +36,7 @@
         </Tree>
         <Details>
             <div class="clay-search-results">
-                <MudPaper Class="clay-search-panel pa-4" Elevation="1">
+                <MudPaper Class="clay-search-panel pa-4 flex-grow-1" Elevation="1">
                     <div class="clay-search-controls">
                         <div class="clay-search-entry">
                             <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchTextAsync" />
@@ -49,8 +49,9 @@
                     </div>
                     @if (_hasQuery)
                     {
-                        <section class="clay-search-matches" aria-label="@_gridTitle">
-                            <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="_rows" Options="_resultsOptions"
+                        <section class="clay-search-matches d-flex flex-column flex-grow-1" aria-label="@_gridTitle">
+                            <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="@ResultPage" Options="_resultsOptions"
+                                      PageNumber="_page" TotalCount="_rows.Count" OnQueryChanged="ChangePage"
                                       Loading="_loading" RowActions="ResultActions">
                                 <ColumnDefs>
                                     <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
@@ -141,14 +142,28 @@
         PersistExpandedState = true, ShowLines = true, PanelTitle = "Организации", AccessibleLabel = "Организации",
         FilterColumns = [new() { SqlName = "Name", DisplayName = "Организация или подразделение", ColumnType = ColumnType.Text }],
     };
-    private readonly ClayGridOptions _resultsOptions = GridOptions("users-search-grid", "clay-search-embedded");
+    private readonly ClayGridOptions _resultsOptions = GridOptions("users-search-grid", results: true);
     private static readonly ClayGridOptions SelectionOptions = GridOptions("users-selected-grid");
     private readonly List<EmployeeSearchName> _selected = [];
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<EmployeeSearchRow> _rows = [];
+    private static readonly StringComparer EmployeeNameOrder =
+        StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("ru-RU"), ignoreCase: true);
+    private int _page = 1;
+    private IEnumerable<EmployeeSearchRow> ResultPage =>
+        _rows.Skip((_page - 1) * _resultsOptions.PageSize).Take(_resultsOptions.PageSize);
+
+    private void ChangePage(ClayDataQuery query)
+    {
+        if (query.PageSize <= 0) return;
+        _resultsOptions.PageSize = query.PageSize;
+        _page = Math.Clamp(query.PageNumber, 1, Math.Max(1, (_rows.Count + query.PageSize - 1) / query.PageSize));
+    }
+
     private string? _search;
     private string? _requestId;
     private string? _returnOrigin;
+    private bool _returnItems;
     private bool _legacyCallback;
     private string? _userState;
     private int[] _initialSelection = [];
@@ -176,6 +191,7 @@
     {
         var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
         _returnMode = query.GetValueOrDefault("return").ToString() switch { "1" => 1, "2" => 2, _ => 0 };
+        _returnItems = query.GetValueOrDefault("returnFormat").ToString() == "items";
         _returnOrigin = query.GetValueOrDefault("returnOrigin").ToString();
         _requestId = query.GetValueOrDefault("requestId").ToString();
         _legacyCallback = string.IsNullOrEmpty(_requestId) && (query.ContainsKey("callbackUrl") || query.ContainsKey("callbackkey"));
@@ -304,6 +320,7 @@
         var version = ++_queryVersion;
         _hasQuery = true;
         _loading = true;
+        _page = 1;
         _rows = [];
         _showShared = false;
         _gridTitle = department.HasValue ? "Сотрудники подразделения" : "Результаты поиска";
@@ -314,7 +331,8 @@
             var rows = await EmployeeSearchData.SearchAsync(Db, text, department, _userState, _includeChildren, _lifetime.Token);
             if (_disposed || version != _queryVersion)
                 return;
-            _rows = rows;
+            // Повторяем ORDER BY Сотрудник после восстановления искажённых имён в EmployeeSearchData.
+            _rows = rows.OrderBy(row => row.Name, EmployeeNameOrder).ThenBy(row => row.Id).ToArray();
             _showShared = rows.Any(row => !string.IsNullOrEmpty(row.SharedName));
         }
         catch (OperationCanceledException) when (_disposed) { }
@@ -341,7 +359,7 @@
     private Task SelectAsync(EmployeeSearchRow row)
     {
         if (_returnMode == 1)
-            return _legacyCallback
+            return _legacyCallback || _returnItems
                 ? ReturnAsync(new[] { new { value = row.Id, label = row.Name } })
                 : ReturnAsync(row.Id);
         if (_returnMode == 2 && _selectionReady && !_selected.Any(item => item.Id == row.Id))
@@ -384,10 +402,12 @@
 
     private Task CancelAsync() => _legacyCallback ? ReturnAsync(0) : JS.InvokeVoidAsync("claySelectAdvancedSearch.close").AsTask();
 
-    private static ClayGridOptions GridOptions(string id, string? css = null) => new()
+    private static ClayGridOptions GridOptions(string id, bool results = false) => new()
     {
-        Id = id, Class = css, ShowToolbar = false, ShowPagination = false, ShowAddButton = false,
-        AllowSorting = false, AllowColumnReorder = false, AutoHeight = true, EnableValueFilter = false,
+        Id = id, Class = results ? "clay-search-embedded" : null, ShowToolbar = false, ShowAddButton = false,
+        ShowPagination = results, PageSize = results ? 20 : 50, FillAvailableHeight = results,
+        Breakpoint = results ? Breakpoint.None : Breakpoint.Xs,
+        AllowSorting = false, AllowColumnReorder = false, AutoHeight = !results, EnableValueFilter = false,
     };
 
     /// <inheritdoc />
