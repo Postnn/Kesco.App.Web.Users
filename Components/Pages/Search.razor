@@ -148,6 +148,7 @@
     private IReadOnlyList<EmployeeSearchRow> _rows = [];
     private string? _search;
     private string? _requestId;
+    private string? _returnOrigin;
     private bool _legacyCallback;
     private string? _userState;
     private int[] _initialSelection = [];
@@ -175,6 +176,7 @@
     {
         var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
         _returnMode = query.GetValueOrDefault("return").ToString() switch { "1" => 1, "2" => 2, _ => 0 };
+        _returnOrigin = query.GetValueOrDefault("returnOrigin").ToString();
         _requestId = query.GetValueOrDefault("requestId").ToString();
         _legacyCallback = string.IsNullOrEmpty(_requestId) && (query.ContainsKey("callbackUrl") || query.ContainsKey("callbackkey"));
         _userState = query.GetValueOrDefault("userstate").ToString();
@@ -354,9 +356,11 @@
     {
         if (_returning || _disposed)
             return;
-        if (!_legacyCallback && string.IsNullOrWhiteSpace(_requestId))
+        if (!_legacyCallback && (!Guid.TryParseExact(_requestId, "N", out _) ||
+            !Clayzor.Lib.Web.Controls.Services.ClayReturnOrigins.Allows(new Uri(Navigation.Uri), _returnOrigin,
+                Clayzor.Lib.Web.Controls.Services.ClayReturnOrigins.For(Configuration, "Users"))))
         {
-            Snackbar.Add("Идентификатор запроса возврата не задан", Severity.Error);
+            Snackbar.Add("Недопустимый идентификатор запроса или адрес возврата.", Severity.Error);
             return;
         }
 
