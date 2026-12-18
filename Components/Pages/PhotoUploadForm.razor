@@ -33,10 +33,7 @@
                     <div class="mud-secondary-text">Допускаются другие размеры с отношением ширины к высоте 0,75 после округления до сотых.</div>
                 </div>
                 @if (_checks?.AdditionalInfo != null) { <div class="mud-error-text">@_checks.AdditionalInfo</div> }
-                @if (_message != null)
-                {
-                    <MudAlert Severity="Severity.Error">@_message</MudAlert>
-                }
+                <ClayAlert Severity="Severity.Error" @bind-Message="_message" />
                 <div class="users-photo-file">
                     <label for="@_fileId">Выберите файл с фотографией:</label>
                     <InputFile @key="_fileId" id="@_fileId" @ref="_file" OnChange="ChooseAsync" accept="image/jpeg,.jpg,.jpeg"

@@ -21,7 +21,9 @@
         <ClayToolbar>
             @if (_album is { CanAdd: true, IsGroup: false })
             {
-                <ClayToolbarButton Options="_add" Disabled="_busy" OnClick="AddAsync" />
+                <span title="@(_album.CanUploadOriginal ? null : "Нет прав на добавление оригинала фотографии")">
+                    <ClayToolbarButton Options="_add" Disabled="@(_busy || !_album.CanUploadOriginal)" OnClick="AddAsync" />
+                </span>
             }
             @if (_selected != null)
             {
@@ -138,17 +140,17 @@
 
     private async Task AddAsync()
     {
-        if (_album is not { CanAdd: true, IsGroup: false } album) return;
+        if (_album is not { CanUploadOriginal: true } album) return;
         async Task RefreshAlbumAsync()
         {
             if (_album?.Id == album.Id && !_lifetime.IsCancellationRequested) await LoadAsync(null);
         }
-        var dialog = await Dialogs.ShowAsync<AddPhotoDialog>("Добавление фотографии",
+        var dialog = await Dialogs.ShowExAsync<AddPhotoDialog>("Добавление фотографии",
             new DialogParameters
             {
                 [nameof(AddPhotoDialog.EmployeeId)] = album.Id,
                 [nameof(AddPhotoDialog.Applied)] = EventCallback.Factory.Create(this, RefreshAlbumAsync)
-            }, new DialogOptions { FullWidth = true, MaxWidth = MaxWidth.Medium, BackdropClick = false });
+            }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, FullWidth = true, MaxWidth = MaxWidth.Medium, BackdropClick = false });
         if (await dialog.Result is { Canceled: false }) await RefreshAlbumAsync();
     }
 

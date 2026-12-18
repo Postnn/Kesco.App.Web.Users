@@ -128,7 +128,7 @@ public static class PhotoUpload
         try
         {
             if (check && (await Employee.GetCurrentAsync(db, context.User.Identity?.Name, ct) == null ||
-                await EmployeePhotoAlbum.ReadAsync(db, id, ct) is not { IsGroup: false, CanAdd: true }))
+                await EmployeePhotoAlbum.ReadAsync(db, id, ct) is not { CanUploadOriginal: true }))
                 return Error("Нет прав на добавление фотографии.", 403);
             var form = await request.ReadFormAsync(new FormOptions
             {

@@ -10,7 +10,7 @@
                           TextSelector="@(s => s == Formats[0] ? "3×4" : "4,5×6")" Options="_formatOptions" @bind-Value="_format" />
         <ClayField Options="_color">Цветная</ClayField>
         <ClayNumber Options="_number" @bind-Value="_count" />
-        @if (_error != null) { <MudAlert Severity="Severity.Error">@_error</MudAlert> }
+        @if (_error != null) { <ClayAlert Severity="Severity.Error" Message="@_error" /> }
     </DialogContent>
     <DialogActions>
         <ClayToolbarButton Options="_preview" OnClick="PreviewAsync" />

@@ -15,10 +15,15 @@
 else
 {
     <ClayEntityForm Loading="_loading">
+        <Toolbar>
+            <ClayToolbar>
+                <ClayToolbarButton Options="_close" OnClick="CloseAsync" />
+            </ClayToolbar>
+        </Toolbar>
         <ChildContent>
             @if (!_failed)
             {
-                <MudAlert Severity="Severity.Error">Сотрудник недоступен или нет прав на добавление фотографии.</MudAlert>
+                <ClayAlert Severity="Severity.Error">Сотрудник недоступен или нет прав на добавление фотографии.</ClayAlert>
             }
         </ChildContent>
     </ClayEntityForm>
@@ -27,6 +32,7 @@ else
 @code {
     /// <summary>Код сотрудника для загрузки оригинала.</summary>
     [SupplyParameterFromQuery(Name = "uId")] public string? UserId { get; set; }
+    private readonly ClayToolbarButtonOptions _close = new() { Text = "Закрыть", Icon = Icons.Material.Filled.Close };
     private int _employeeId, _revision;
     private bool _allowed, _failed, _loading;
 
@@ -41,7 +47,7 @@ else
             if (!int.TryParse(UserId, out var id) || id <= 0) return;
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
             if (await Employee.GetCurrentAsync(Db, login) != null &&
-                await EmployeePhotoAlbum.ReadAsync(Db, id) is { CanAdd: true, IsGroup: false } && version == _revision)
+                await EmployeePhotoAlbum.ReadAsync(Db, id) is { CanUploadOriginal: true } && version == _revision)
             {
                 _employeeId = id;
                 _allowed = true;
