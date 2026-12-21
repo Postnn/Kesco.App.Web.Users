@@ -92,6 +92,16 @@
                 @if (_returnMode == 2)
                 {
                     <section class="clay-search-selection users-selected-employees" aria-label="Выбранные сотрудники">
+                        @if (_selectionError is not null)
+                        {
+                            <MudAlert Severity="Severity.Warning">
+                                @_selectionError
+                                @if (!_selectionInputInvalid)
+                                {
+                                    <ClayButton Icon="@Icons.Material.Filled.Refresh" Text="Повторить чтение" OnClick="RetrySelectionAsync" />
+                                }
+                            </MudAlert>
+                        }
                         <ClayGrid TEntity="EmployeeSearchName" Items="@(_selected.ToArray())" Options="SelectionOptions">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="Name" DisplayName="Сотрудник" />
@@ -100,7 +110,7 @@
                                 <ClayColumn TEntity="EmployeeSearchName" ColumnId="1" TextSelector="@(row => row.Name)" />
                             </Columns>
                             <RowActions Context="row">
-                                <ClayButton Icon="@Icons.Material.Filled.Remove" Text="Исключить"
+                                <ClayButton Icon="@Icons.Material.Filled.Remove" Text="Исключить" Disabled="@(!_selectionReady || _returning)"
                                             OnClick="@(() => _selected.RemoveAll(item => item.Id == row.Id))" />
                             </RowActions>
                         </ClayGrid>
@@ -175,6 +185,8 @@
     private bool _showShared;
     private bool _showTree;
     private bool _selectionReady;
+    private string? _selectionError;
+    private bool _selectionInputInvalid;
     private bool _hasQuery;
     private bool _loading;
     private bool _returning;
@@ -199,9 +211,22 @@
         _clientId = int.TryParse(query.GetValueOrDefault("clid"), out var clientId) && clientId >= 0 ? clientId : 0;
         _search = query.GetValueOrDefault("search").ToString();
         if (_returnMode == 2)
-            _initialSelection = query.GetValueOrDefault("selectedid").ToString().Split(',')
-                .Select(value => int.TryParse(value, out var id) ? id : 0)
-                .Where(id => id > 0).Distinct().ToArray();
+        {
+            var selected = query.GetValueOrDefault("selectedid").ToString();
+            if (selected.Length > 0)
+            {
+                var values = selected.Split(',');
+                if (values.Any(value => !int.TryParse(value, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0))
+                {
+                    _selectionInputInvalid = true;
+                    _selectionError = "Некорректный список выбранных сотрудников. Повторите выбор из исходной формы.";
+                }
+                else
+                    _initialSelection = values.Select(value => int.Parse(value,
+                        System.Globalization.CultureInfo.InvariantCulture)).Distinct().ToArray();
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -221,23 +246,10 @@
         catch (OperationCanceledException) when (_disposed) { }
         catch (Microsoft.Data.SqlClient.SqlException) { }
 
-        if (_initialSelection.Length > 0)
-        {
-            try
-            {
-                var names = (await EmployeeSearchData.ReadNamesAsync(Db, _initialSelection, _lifetime.Token))
-                    .ToDictionary(row => row.Id);
-                foreach (var id in _initialSelection)
-                    if (names.TryGetValue(id, out var name))
-                        _selected.Add(name);
-            }
-            catch (OperationCanceledException) when (_disposed) { }
-            catch (Microsoft.Data.SqlClient.SqlException) { }
-        }
+        await RestoreInitialSelectionAsync();
 
         if (!_disposed)
         {
-            _selectionReady = true;
             _showTree = true;
             StateHasChanged();
         }
@@ -367,12 +379,50 @@
         return Task.CompletedTask;
     }
 
-    private Task ReturnSelectionAsync() => ReturnAsync(_selected
+    private Task ReturnSelectionAsync() => !_selectionReady ? Task.CompletedTask : ReturnAsync(_selected
         .Select(row => new { value = row.Id, label = row.Name }).ToArray());
+
+    private async Task RestoreInitialSelectionAsync()
+    {
+        if (_selectionError is not null) return;
+        _selectionReady = false;
+        if (_initialSelection.Length == 0)
+        {
+            _selectionReady = true;
+            return;
+        }
+        try
+        {
+            var names = (await EmployeeSearchData.ReadNamesAsync(Db, _initialSelection, _lifetime.Token))
+                .ToDictionary(row => row.Id);
+            if (_initialSelection.Any(id => !names.ContainsKey(id)))
+            {
+                _selectionError = "Не удалось загрузить всех выбранных сотрудников. Исходный набор сохранён; повторите чтение.";
+                return;
+            }
+            _selected.Clear();
+            foreach (var id in _initialSelection)
+                _selected.Add(names[id]);
+            _selectionReady = true;
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            _selectionError = "Не удалось загрузить выбранных сотрудников. Исходный набор сохранён; повторите чтение.";
+        }
+    }
+
+    private async Task RetrySelectionAsync()
+    {
+        if (_returning || _disposed || _selectionInputInvalid || _selectionError is null) return;
+        _selectionError = null;
+        await RestoreInitialSelectionAsync();
+        if (!_disposed) StateHasChanged();
+    }
 
     private async Task ReturnAsync(object value)
     {
-        if (_returning || _disposed)
+        if (_returning || _disposed || _returnMode == 2 && !_selectionReady)
             return;
         if (!_legacyCallback && (!Guid.TryParseExact(_requestId, "N", out _) ||
             !Clayzor.Lib.Web.Controls.Services.ClayReturnOrigins.Allows(new Uri(Navigation.Uri), _returnOrigin,
