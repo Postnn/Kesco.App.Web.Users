@@ -1,0 +1,75 @@
+@page "/replacements.aspx"
+@page "/replacements"
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Inventory
+@using Microsoft.Data.SqlClient
+@inject DbManager Db
+
+<PageTitle>Замещения сотрудника</PageTitle>
+<ClayPageHeader Title="Замещения сотрудника" />
+<ClayEntityForm Loading="_loading" LoadingText="Загрузка замещений…" ToolbarVisible="false">
+    <ChildContent>
+        @if (_error is not null)
+        {
+            <ClayAlert Severity="Severity.Warning">@_error</ClayAlert>
+        }
+        else if (!_loading)
+        {
+            <section>
+                <MudText Typo="Typo.h6">Кого замещает</MudText>
+                @if (EmployeeReplacementHistory.ReplacedByOthers(_rows, Id) is { Count: > 0 } replaced)
+                {
+                    @foreach (var row in replaced)
+                    {
+                        <div><MudLink Href="@Url(row.Id)">@row.DeputyName, @row.StartDate.ToString("dd.MM.yyyy")–@row.ReturnDate.ToString("dd.MM.yyyy")</MudLink><span> @row.Notes</span></div>
+                    }
+                }
+                else { <MudText>Нет записей.</MudText> }
+            </section>
+            <section>
+                <MudText Typo="Typo.h6">Кто замещает</MudText>
+                @if (EmployeeReplacementHistory.ReplacesOthers(_rows, Id) is { Count: > 0 } replaces)
+                {
+                    @foreach (var row in replaces)
+                    {
+                        <div><MudLink Href="@Url(row.Id)">@row.EmployeeName, @row.StartDate.ToString("dd.MM.yyyy")–@row.ReturnDate.ToString("dd.MM.yyyy")</MudLink><span> @row.Notes</span></div>
+                    }
+                }
+                else { <MudText>Нет записей.</MudText> }
+            </section>
+        }
+    </ChildContent>
+</ClayEntityForm>
+
+@code {
+    private IReadOnlyList<EmployeeReplacementHistoryItem> _rows = [];
+    private string? _error;
+    private bool _loading = true;
+    private int _loadedId = int.MinValue;
+    private int _version;
+
+    /// <summary>Код сотрудника из query string.</summary>
+    [SupplyParameterFromQuery] public int Id { get; set; }
+
+    /// <inheritdoc />
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        _rows = [];
+        _error = null;
+        var version = ++_version;
+        _loading = true;
+        try
+        {
+            if (Id <= 0) { _error = "Неверный код сотрудника."; return; }
+            var rows = await EmployeeReplacementHistory.ReadAsync(Db, Id);
+            if (version == _version) _rows = rows;
+        }
+        catch (SqlException) { if (version == _version) _error = "Не удалось загрузить замещения. Подробности ошибки приведены выше."; }
+        finally { if (version == _version) _loading = false; }
+    }
+
+    private static string Url(int id) => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+        "userFilling.aspx", "id", id.ToString());
+}

@@ -1,14 +1,21 @@
 @page "/user"
 @using Clayzor.Lib.DALC
 @using Clayzor.Lib.Entities.Inventory
+@using Microsoft.AspNetCore.WebUtilities
+@using Microsoft.Data.SqlClient
 @inject DbManager Db
+@inject IConfiguration Config
 
-<PageTitle>Сотрудник</PageTitle>
+<PageTitle>@Title</PageTitle>
 
 @EntityFormActions
-<MudText Typo="Typo.h5" Class="mb-4">Сотрудник</MudText>
+<MudText Typo="Typo.h5" Class="mb-4">@Title</MudText>
 
-@if (!_loading && _employee is null)
+@if (!string.IsNullOrWhiteSpace(_error))
+{
+    <ClayAlert Severity="Severity.Warning">@_error</ClayAlert>
+}
+else if (!_loading && _employee is null)
 {
     <ClayAlert Severity="Severity.Warning">Сотрудник с указанным идентификатором не найден.</ClayAlert>
 }
@@ -16,14 +23,39 @@ else if (_employee is not null)
 {
     <MudPaper Class="pa-4" MaxWidth="600px">
         <MudStack Spacing="3">
-            <MudTextField T="string" Label="Идентификатор" Value="@_employee.Id.ToString()"
-                          ReadOnly="true" Variant="Variant.Outlined" />
-            <MudTextField T="string" Label="Сотрудник" Value="@_employee.Name"
-                          ReadOnly="true" Variant="Variant.Outlined" />
-            <MudTextField T="string" Label="Имя на английском" Value="@_employee.NameEn"
-                          ReadOnly="true" Variant="Variant.Outlined" />
+            <MudTextField T="string" Label="Идентификатор" Value="@_employee.Id.ToString()" ReadOnly="true" Variant="Variant.Outlined" />
+            <MudTextField T="string" Label="Сотрудник" Value="@_employee.Name" ReadOnly="true" Variant="Variant.Outlined" />
+            <MudTextField T="string" Label="Имя на английском" Value="@_employee.NameEn" ReadOnly="true" Variant="Variant.Outlined" />
+            @if (_employee.EmploymentStatus.HasValue)
+            {
+                <MudTextField T="string" Label="Состояние" Value="@($"Состояние: {_employee.EmploymentStatus}")" ReadOnly="true" Variant="Variant.Outlined" />
+            }
+            @if (IsCommon)
+            {
+                <ClayAlert Severity="Severity.Info">Общий сотрудник. Расширенные поля физического лица отсутствуют.</ClayAlert>
+            }
+            else if (_employee.EmploymentStatus != 3 && _employee.OrganizationId is > 0)
+            {
+                <MudTextField T="string" Label="Организация" Value="@_employee.OrganizationName" ReadOnly="true" Variant="Variant.Outlined" />
+            }
+            @if (_employee.EmploymentStatus != 3 && _employee.PersonId is > 0 && PersonUrl is not null)
+            {
+                <MudLink Href="@PersonUrl">Открыть связанное физическое лицо</MudLink>
+            }
+            @if (!IsCommon && _employee.EmploymentStatus != 3)
+            {
+                <MudLink Href="@WorkplaceUrl">Рабочее место</MudLink>
+            }
+            else if (_employee.PersonId is null)
+            {
+                <MudText Typo="Typo.body2">Сотрудник не связан с физическим лицом.</MudText>
+            }
         </MudStack>
     </MudPaper>
+    @if (!IsCommon && _employee.EmploymentStatus != 3)
+    {
+        <MudLink Href="@ReplacementHistoryUrl">Замещения сотрудника</MudLink>
+    }
 }
 
 <MudOverlay Visible="@_loading" DarkBackground="true">
@@ -40,48 +72,52 @@ else if (_employee is not null)
     private bool _loading = true;
     private int _loadedId = int.MinValue;
     private int _loadVersion;
+    private string? _error;
 
     /// <summary>Идентификатор сотрудника из параметра запроса id.</summary>
-    [SupplyParameterFromQuery]
-    public int Id { get; set; }
+    [SupplyParameterFromQuery] public int Id { get; set; }
+    private string Title => _employee is null ? "Сотрудник" : $"{_employee.Id} {_employee.Name}";
+    private bool IsCommon => _employee?.CommonEmployeeId is null && _employee.EmploymentStatus == 0 && _employee.PersonId is null;
+    private string? PersonUrl => _employee?.PersonId is not > 0 || string.IsNullOrWhiteSpace(Config["URI_person_form"])
+        ? null : QueryHelpers.AddQueryString(Config["URI_person_form"]!, "id", _employee.PersonId.Value.ToString());
+    private string WorkplaceUrl => QueryHelpers.AddQueryString("Location.aspx", "id", _employee!.Id.ToString());
+    private string ReplacementHistoryUrl => QueryHelpers.AddQueryString("replacements.aspx", "id", _employee!.Id.ToString());
 
-    /// <summary>Загружает сотрудника при первом отображении и при каждом изменении id.</summary>
+    /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_loadedId == Id)
-            return;
-
+        if (_loadedId == Id) return;
         _loadedId = Id;
         _employee = null;
+        _error = null;
         var version = ++_loadVersion;
         await RunBusyAsync(version, () => LoadEmployeeAsync(Id, version));
     }
 
     private async Task LoadEmployeeAsync(int id, int version)
     {
-        if (id <= 0 || version != _loadVersion)
-            return;
-
-        var employee = await GetEmployeeAsync(id);
-        if (version == _loadVersion)
-            _employee = employee;
+        if (id <= 0 || version != _loadVersion) return;
+        try
+        {
+            var employee = await GetEmployeeAsync(id);
+            if (version == _loadVersion) _employee = employee;
+        }
+        catch (SqlException)
+        {
+            if (version == _loadVersion) _error = "Сведения сотрудника временно недоступны.";
+        }
     }
 
     /// <summary>Получает сотрудника по идентификатору; выделено для проверки гонок загрузки.</summary>
     protected virtual async Task<Employee?> GetEmployeeAsync(int id) =>
-        (await Db.QueryAsync<Employee>(
-            SQLQueries.SELECT_СотрудникПоИдентификатору,
-            new { Id = id })).SingleOrDefault();
+        (await Db.QueryAsync<Employee>(SQLQueries.SELECT_СотрудникПоИдентификатору, new { Id = id })).SingleOrDefault();
 
     private async Task RunBusyAsync(int version, Func<Task> work)
     {
         _loading = true;
         StateHasChanged();
         await Task.Delay(100);
-        try
-        {
-            await work();
-        }
+        try { await work(); }
         finally
         {
             if (version == _loadVersion)

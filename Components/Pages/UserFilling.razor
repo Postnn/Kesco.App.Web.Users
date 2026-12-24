@@ -29,10 +29,6 @@
         <ClayToolbar>
             <ClayToolbarButton Options="_ok" Disabled="@(!CanWrite)" OnClick="@(() => SaveAsync(true))" />
             <ClayToolbarButton Options="_apply" Disabled="@(!CanWrite || !Dirty)" OnClick="@(() => SaveAsync(false))" />
-            @if (_row?.Id > 0)
-            {
-                <ClayToolbarButton Options="_delete" Disabled="@(!CanWrite)" OnClick="DeleteAsync" />
-            }
             <ClayToolbarButton Options="_refresh" Disabled="@(_busy || _completed)" OnClick="RefreshAsync" />
             <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />
         </ClayToolbar>
@@ -97,7 +93,6 @@
     [Inject(Key = "DS_doc")] private DbManager DocumentDb { get; set; } = null!;
     private readonly ClayToolbarButtonOptions _ok = new() { Text = "ОК", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled };
     private readonly ClayToolbarButtonOptions _apply = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
-    private readonly ClayToolbarButtonOptions _delete = new() { Text = "Удалить", Icon = Icons.Material.Filled.Delete };
     private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
     private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private readonly ClayDatePickerOptions _from = new() { Required = true, Label = "Первый день отсутствия", LabelPlacement = ClayLabelPlacement.Left };
@@ -182,7 +177,7 @@
         return ClaySelectExternalResult<Employee, int?>.FromItem(employee);
     }
 
-    private async Task SaveAsync(bool close, bool delete = false)
+    private async Task SaveAsync(bool close)
     {
         if (!CanWrite || _row == null || CurrentUser == null) return;
         var version = _revision;
@@ -193,7 +188,7 @@
         {
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
             if (version != _revision) return;
-            var problem = await snapshot.SaveAsync(Db, DocumentDb, login, CurrentUser.Id, delete);
+            var problem = await snapshot.SaveAsync(Db, DocumentDb, login, CurrentUser.Id);
             if (version != _revision) return;
             if (problem is { } error)
             {
@@ -207,14 +202,6 @@
         }
         catch (SqlException) { /* Подробности зарегистрированы DbManager. */ }
         finally { if (version == _revision) _busy = false; }
-    }
-
-    private async Task DeleteAsync()
-    {
-        if (!CanWrite || _row?.Id is not > 0) return;
-        var current = _row;
-        if (await Dialogs.ShowMessageBoxAsync("Удаление замещения", "Вы уверены, что хотите удалить замещение?", "Удалить", "Отмена") == true &&
-            ReferenceEquals(current, _row)) await SaveAsync(true, true);
     }
 
     /// <inheritdoc />
@@ -238,8 +225,9 @@
 
     private async Task<ClayEditorCancelChoice> ChoiceAsync(bool reset)
     {
-        var dialog = await Dialogs.ShowAsync<ClayEditorCancelDialog>("Отмена изменений",
-            new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = reset });
+        var dialog = await Dialogs.ShowExAsync<ClayEditorCancelDialog>("Отмена изменений",
+            new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = reset },
+            new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, BackdropClick = false });
         return await dialog.Result is { Canceled: false, Data: ClayEditorCancelChoice choice }
             ? choice : ClayEditorCancelChoice.Continue;
     }
