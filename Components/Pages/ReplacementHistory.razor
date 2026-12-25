@@ -4,7 +4,9 @@
 @using Clayzor.Lib.DALC
 @using Clayzor.Lib.Entities.Inventory
 @using Microsoft.Data.SqlClient
+@using Microsoft.AspNetCore.Components.Authorization
 @inject DbManager Db
+@inject AuthenticationStateProvider Auth
 
 <PageTitle>Замещения сотрудника</PageTitle>
 <ClayPageHeader Title="Замещения сотрудника" />
@@ -38,6 +40,7 @@
                 }
                 else { <MudText>Нет записей.</MudText> }
             </section>
+            <div class="mt-3"><MudLink Href="@NewUrl">Новое замещение</MudLink></div>
         }
     </ChildContent>
 </ClayEntityForm>
@@ -64,12 +67,24 @@
         try
         {
             if (Id <= 0) { _error = "Неверный код сотрудника."; return; }
-            var rows = await EmployeeReplacementHistory.ReadAsync(Db, Id);
+            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var actor = await Employee.GetCurrentAsync(Db, login);
+            if (version != _version) return;
+            if (actor is null || string.IsNullOrWhiteSpace(login)
+                || !await EmployeeReplacementHistory.HasAccessAsync(Db, login, actor.Id, Id, true))
+            {
+                if (version == _version) _error = "Просмотр замещений недоступен.";
+                return;
+            }
+            var rows = await EmployeeReplacementHistory.ReadAuthorizedAsync(Db, login, actor.Id, Id);
             if (version == _version) _rows = rows;
         }
         catch (SqlException) { if (version == _version) _error = "Не удалось загрузить замещения. Подробности ошибки приведены выше."; }
         finally { if (version == _version) _loading = false; }
     }
+
+    private string NewUrl => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
+        "userFilling.aspx", "uid", Id.ToString());
 
     private static string Url(int id) => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
         "userFilling.aspx", "id", id.ToString());

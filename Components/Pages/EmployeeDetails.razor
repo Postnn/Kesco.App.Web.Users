@@ -1,10 +1,13 @@
 @page "/user"
 @using Clayzor.Lib.DALC
 @using Clayzor.Lib.Entities.Inventory
+@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.WebUtilities
 @using Microsoft.Data.SqlClient
+@using Microsoft.Extensions.DependencyInjection
 @inject DbManager Db
 @inject IConfiguration Config
+@inject IServiceProvider Services
 
 <PageTitle>@Title</PageTitle>
 
@@ -42,7 +45,7 @@ else if (_employee is not null)
             {
                 <MudLink Href="@PersonUrl">Открыть связанное физическое лицо</MudLink>
             }
-            @if (!IsCommon && _employee.EmploymentStatus != 3)
+            @if (!IsCommon && _employee.EmploymentStatus != 3 && _canViewWorkplace)
             {
                 <MudLink Href="@WorkplaceUrl">Рабочее место</MudLink>
             }
@@ -52,7 +55,7 @@ else if (_employee is not null)
             }
         </MudStack>
     </MudPaper>
-    @if (!IsCommon && _employee.EmploymentStatus != 3)
+    @if (!IsCommon && _employee.EmploymentStatus != 3 && _canViewReplacementHistory)
     {
         <MudLink Href="@ReplacementHistoryUrl">Замещения сотрудника</MudLink>
     }
@@ -69,6 +72,9 @@ else if (_employee is not null)
     [CascadingParameter(Name = "EntityFormActions")] private RenderFragment? EntityFormActions { get; set; }
 
     private Employee? _employee;
+    private Employee? CurrentUser;
+    private bool _canViewWorkplace;
+    private bool _canViewReplacementHistory;
     private bool _loading = true;
     private int _loadedId = int.MinValue;
     private int _loadVersion;
@@ -99,8 +105,28 @@ else if (_employee is not null)
         if (id <= 0 || version != _loadVersion) return;
         try
         {
+            string? login = null;
+            if (Services?.GetService<AuthenticationStateProvider>() is { } auth)
+                login = (await auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var actor = await Employee.GetCurrentAsync(Db, login);
+            if (version != _loadVersion) return;
+            CurrentUser = actor;
             var employee = await GetEmployeeAsync(id);
-            if (version == _loadVersion) _employee = employee;
+            if (version != _loadVersion) return;
+            var canViewWorkplace = false;
+            var canViewReplacementHistory = false;
+            var isCommon = employee?.CommonEmployeeId is null && employee?.EmploymentStatus == 0 && employee?.PersonId is null;
+            if (employee is not null && CurrentUser is { Id: > 0 } && !string.IsNullOrWhiteSpace(login)
+                && !isCommon && employee.EmploymentStatus != 3)
+            {
+                canViewWorkplace = await EmployeeWorkplace.HasAccessAsync(Db, id, CurrentUser.Id, login);
+                if (version != _loadVersion) return;
+                canViewReplacementHistory = await EmployeeReplacementHistory.HasAccessAsync(Db, login, CurrentUser.Id, id, true);
+                if (version != _loadVersion) return;
+            }
+            _canViewWorkplace = canViewWorkplace;
+            _canViewReplacementHistory = canViewReplacementHistory;
+            _employee = employee;
         }
         catch (SqlException)
         {

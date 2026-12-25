@@ -112,9 +112,9 @@
             _login = login;
             var actor = await Employee.GetCurrentAsync(Db, login);
             if (version != _revision) return;
+            _actor = actor?.Id ?? 0;
             var row = actor == null ? null : await ReadStateAsync(_source, _target);
             if (version != _revision) return;
-            _actor = actor?.Id ?? 0;
             _row = _preview = row;
             var employee = _employee;
             _presence = row == null || source == 0 ? null : new ClayPresenceTarget(
