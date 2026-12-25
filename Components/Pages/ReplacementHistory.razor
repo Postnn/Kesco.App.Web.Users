@@ -1,5 +1,6 @@
 @page "/replacements.aspx"
 @page "/replacements"
+@using Clayzor.Lib.Web.Controls.Components.Form
 @using Clayzor.Lib.DALC
 @using Clayzor.Lib.Entities.Inventory
 @using Microsoft.Data.SqlClient
@@ -17,22 +18,22 @@
         {
             <section>
                 <MudText Typo="Typo.h6">Кого замещает</MudText>
-                @if (EmployeeReplacementHistory.ReplacedByOthers(_rows, Id) is { Count: > 0 } replaced)
+                @if (EmployeeReplacementHistory.ReplacesOthers(_rows, Id) is { Count: > 0 } replaced)
                 {
                     @foreach (var row in replaced)
                     {
-                        <div><MudLink Href="@Url(row.Id)">@row.DeputyName, @row.StartDate.ToString("dd.MM.yyyy")–@row.ReturnDate.ToString("dd.MM.yyyy")</MudLink><span> @row.Notes</span></div>
+                        <div><MudLink Href="@Url(row.Id)">@row.EmployeeName, @row.StartDate.ToString("dd.MM.yyyy")–@row.ReturnDate.ToString("dd.MM.yyyy")</MudLink><span> @row.Notes</span></div>
                     }
                 }
                 else { <MudText>Нет записей.</MudText> }
             </section>
             <section>
                 <MudText Typo="Typo.h6">Кто замещает</MudText>
-                @if (EmployeeReplacementHistory.ReplacesOthers(_rows, Id) is { Count: > 0 } replaces)
+                @if (EmployeeReplacementHistory.ReplacedByOthers(_rows, Id) is { Count: > 0 } replaces)
                 {
                     @foreach (var row in replaces)
                     {
-                        <div><MudLink Href="@Url(row.Id)">@row.EmployeeName, @row.StartDate.ToString("dd.MM.yyyy")–@row.ReturnDate.ToString("dd.MM.yyyy")</MudLink><span> @row.Notes</span></div>
+                        <div><MudLink Href="@Url(row.Id)">@row.DeputyName, @row.StartDate.ToString("dd.MM.yyyy")–@row.ReturnDate.ToString("dd.MM.yyyy")</MudLink><span> @row.Notes</span></div>
                     }
                 }
                 else { <MudText>Нет записей.</MudText> }

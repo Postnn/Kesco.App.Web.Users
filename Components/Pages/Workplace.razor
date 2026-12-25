@@ -82,7 +82,7 @@
     private EmployeeWorkplace? _row, _preview;
     private int _employee, _revision, _actor;
     private int? _source, _target;
-    private string? _message, _result;
+    private string? _message, _result, _login;
     private bool _busy, _completed, _focus;
     private bool Dirty => !_completed && _target != _source;
     private bool Ready => !_busy && !_completed && _row != null;
@@ -109,9 +109,10 @@
             }
             _source = _target = source == 0 ? null : source;
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            _login = login;
             var actor = await Employee.GetCurrentAsync(Db, login);
             if (version != _revision) return;
-            var row = actor == null ? null : await EmployeeWorkplace.ReadAsync(Db, _employee, _source, _target);
+            var row = actor == null ? null : await ReadStateAsync(_source, _target);
             if (version != _revision) return;
             _actor = actor?.Id ?? 0;
             _row = _preview = row;
@@ -122,7 +123,8 @@
                     using var independent = Db.CreateIndependent();
                     var current = await Employee.GetCurrentAsync(independent, principal.Identity?.Name, token);
                     if (current == null || current.Id != actor?.Id ||
-                        await EmployeeWorkplace.ReadAsync(independent, employee, source, source) == null)
+                        await EmployeeWorkplace.ReadAuthorizedAsync(independent, principal.Identity?.Name,
+                            current.Id, employee, source, source) == null)
                         return null;
                     return new ClayPresenceAccess(current.Id, current.Name, ClayPresenceActivity.Editing);
                 });
@@ -140,11 +142,14 @@
         var version = _revision;
         try
         {
-            var row = await EmployeeWorkplace.ReadAsync(Db, _employee, _source, value);
+            var row = await ReadStateAsync(_source, value);
             if (version == _revision && _target == value) _preview = row;
         }
         catch (SqlException) { /* ClayErrorBar */ }
     }
+
+    private async Task<EmployeeWorkplace?> ReadStateAsync(int? source, int? target) =>
+        await EmployeeWorkplace.ReadAuthorizedAsync(Db, _login, _actor, _employee, source, target);
 
     private async Task SubmitAsync(bool delete)
     {
@@ -160,7 +165,7 @@
         _busy = true;
         try
         {
-            var state = await EmployeeWorkplace.ReadAsync(Db, _employee, _source, delete ? null : _target);
+            var state = await ReadStateAsync(_source, delete ? null : _target);
             if (version != _revision) return;
             if (state == null || state.ChangedAt != _row!.ChangedAt)
             {
@@ -200,8 +205,9 @@
 
     private async Task<ClayEditorCancelChoice> ChoiceAsync(bool reset)
     {
-        var dialog = await Dialogs.ShowAsync<ClayEditorCancelDialog>("Отмена изменений",
-            new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = reset });
+        var dialog = await Dialogs.ShowExAsync<ClayEditorCancelDialog>("Отмена изменений",
+            new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = reset },
+            new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, BackdropClick = false });
         return await dialog.Result is { Canceled: false, Data: ClayEditorCancelChoice choice }
             ? choice : ClayEditorCancelChoice.Continue;
     }
