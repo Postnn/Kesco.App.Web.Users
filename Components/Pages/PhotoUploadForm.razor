@@ -10,12 +10,9 @@
 
 <ClayEntityForm Loading="_saving" LoadingText="Сохранение фотографии…">
     <Toolbar>
-        <ClayToolbar>
-            <ClayToolbarButton Options="_ok" Disabled="@(!CanSave)" OnClick="@(() => SaveAsync(true))" />
-            <ClayToolbarButton Options="_apply" Disabled="@(!CanSave)" OnClick="@(() => SaveAsync(false))" />
-            <ClayToolbarButton Options="_refresh" Disabled="@(_saving || _reading)" OnClick="Reset" />
-            <ClayToolbarButton Options="_cancel" Disabled="_saving" OnClick="Cancelled" />
-        </ClayToolbar>
+        <ClayEditorToolbar Modified="@(!_saved && (_bytes != null || _date.HasValue))" SaveBlocked="@(!CanSave)"
+            OnCommit="SaveAsync" OnReload="Reset" OnRefreshNotifications="RefreshPhotoNotifications"
+            IsNew="true" OnDiscardClose="Cancelled" Revision="@((_fileId, _date))" />
     </Toolbar>
     <ChildContent>
         <ClayEditorFocusScope Label="Добавление фотографии" Ready="true" Inert="_saving">
@@ -63,16 +60,8 @@
     {
         Label = "Дата фотографирования", Required = true, LabelPlacement = ClayLabelPlacement.Left
     };
-    private readonly ClayToolbarButtonOptions _ok = new()
-    {
-        Text = "ОК", Title = "Сохранить и закрыть", Icon = Icons.Material.Filled.Check,
-        Color = Color.Primary, Variant = Variant.Filled
-    };
-    private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
     private string _fileId = $"photo-{Guid.NewGuid():N}";
     private bool CanSave => !_saving && !_reading && !_saved && _bytes != null && _date.HasValue && _checks?.Valid == true;
-    private readonly ClayToolbarButtonOptions _apply = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
-    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private InputFile? _file;
     private DateTime? _date;
     private byte[]? _bytes;
@@ -91,6 +80,7 @@
 
     private void Reset()
     {
+        _reading = false;
         _revision++;
         _fileId = $"photo-{Guid.NewGuid():N}";
         _date = null;
@@ -100,12 +90,17 @@
         _saved = false;
     }
 
+    private void RefreshPhotoNotifications()
+    {
+        if (_checks != null)
+            _checks = _checks with { Date = _date?.Date > Clock.GetLocalNow().Date ? _date?.ToString("dd.MM.yyyy") : null };
+    }
+
     private void ChangeDate(DateTime? value)
     {
         _date = value;
         _saved = false;
-        if (_checks != null)
-            _checks = _checks with { Date = _date?.Date > Clock.GetLocalNow().Date ? _date?.ToString("dd.MM.yyyy") : null };
+        RefreshPhotoNotifications();
     }
 
     private async Task ChooseAsync(InputFileChangeEventArgs args)

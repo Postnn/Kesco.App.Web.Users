@@ -10,7 +10,7 @@
 <PageTitle>Добавление фотографии</PageTitle>
 @if (_allowed)
 {
-    <PhotoUploadForm @key="_employeeId" EmployeeId="_employeeId" Saved="CloseAsync" Cancelled="CloseAsync" />
+    <PhotoUploadForm @key="_employeeId" EmployeeId="_employeeId" Applied="OnParametersSetAsync" Saved="CloseAsync" Cancelled="CloseAsync" />
 }
 else
 {

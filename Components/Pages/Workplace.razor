@@ -21,16 +21,22 @@
 <ClayEntityForm Changed="@(new ClayChangeInfo(_row?.ChangedBy, _row?.Editor, _row?.ChangedAt))"
                 Loading="_busy" LoadingText="Рабочее место…">
     <Toolbar>
-        <ClayToolbar>
-            <ClayToolbarButton Options="_ok" Disabled="@(!Ready)" OnClick="@(() => SubmitAsync(false))" />
-            <ClayToolbarButton Options="_apply" Disabled="@(!Ready || !Dirty)" OnClick="@(() => SubmitAsync(false))" />
-            @if (_source.HasValue)
-            {
-                <ClayToolbarButton Options="_delete" Disabled="@(!Ready || _row!.Protected)" OnClick="@(() => SubmitAsync(true))" />
-            }
-            <ClayToolbarButton Options="_refresh" Disabled="@(_busy || _completed)" OnClick="RefreshAsync" />
-            <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />
-        </ClayToolbar>
+        <ClayEditorToolbar Modified="@(Dirty)" SaveBlocked="@(!Ready)"
+            OnCommit="@(close => SubmitAsync(false,close))" OnReload="RefreshAsync" OnRefreshNotifications="StateHasChanged"
+            OnEditorCancel="CancelAsync">
+            <BeforeRefresh>
+                @if (_source.HasValue)
+                {
+                    <ClayToolbarButton Options="_delete" Disabled="@(!Ready || _row!.Protected)" OnClick="@(() => SubmitAsync(true))" />
+                }
+            </BeforeRefresh>
+            <AfterCancel>
+                @if (_retryResult != null)
+                {
+                    <ClayToolbarButton Options="_retryDelivery" OnClick="RetryDelivery" />
+                }
+            </AfterCancel>
+        </ClayEditorToolbar>
     </Toolbar>
     <ChildContent>
         <ClayPresencePanel Target="_presence" />
@@ -73,11 +79,7 @@
     [SupplyParameterFromQuery] public string? IdLoc { get; set; }
     /// <summary>Режим возврата.</summary>
     [SupplyParameterFromQuery(Name = "return")] public string? ReturnMode { get; set; }
-    private readonly ClayToolbarButtonOptions _ok = new() { Text = "ОК", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled };
-    private readonly ClayToolbarButtonOptions _apply = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
     private readonly ClayToolbarButtonOptions _delete = new() { Text = "Удалить", Icon = Icons.Material.Filled.Delete };
-    private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
-    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private readonly ClaySelectOptions _options = new() { AutoSelectSingle = true, Label = "Рабочее место", Required = true, LabelPlacement = ClayLabelPlacement.Left };
     private EmployeeWorkplace? _row, _preview;
     private int _employee, _revision, _actor;
@@ -90,9 +92,20 @@
     /// <inheritdoc />
     protected override Task OnParametersSetAsync() => ReadAsync();
 
+    private string? _retryResult;
+    private readonly ClayToolbarButtonOptions _retryDelivery = new() { Text = "Повторить возврат", Title = "Передать результат без повторной записи", Icon = Icons.Material.Filled.Reply };
+    private void RetryDelivery()
+    {
+        if (!_completed || _retryResult == null) return;
+        _result = _retryResult;
+        _retryResult = null;
+        _message = null;
+    }
+
     private async Task ReadAsync()
     {
         var version = ++_revision;
+        _retryResult = null;
         _presence = null;
         _busy = true;
         _row = _preview = null;
@@ -151,7 +164,7 @@
     private async Task<EmployeeWorkplace?> ReadStateAsync(int? source, int? target) =>
         await EmployeeWorkplace.ReadAuthorizedAsync(Db, _login, _actor, _employee, source, target);
 
-    private async Task SubmitAsync(bool delete)
+    private async Task SubmitAsync(bool delete, bool close=true)
     {
         if (!Ready || delete && _source == null) return;
         _message = null;
@@ -183,6 +196,15 @@
                 if (version != _revision) return;
                 if (!saved) { _message = "Условия назначения изменились. Обновите форму."; return; }
             }
+            if (!close && !delete)
+            {
+                _source = _target;
+                _busy = false;
+                var url = Navigation.GetUriWithQueryParameter("IdLoc", _target);
+                if (url == Navigation.Uri) await ReadAsync();
+                else Navigation.NavigateTo(url, replace: true);
+                return;
+            }
             _completed = true;
             _result = check.Unchanged ? "0" : "1";
         }
@@ -196,8 +218,11 @@
         if (_focus) { _focus = false; await JS.InvokeVoidAsync("clayDialogResult.focus", "Workplace"); }
         if (_result is not { } value) return;
         _result = null;
+        var deliveryRevision = _revision;
         if (!await ClayDialogResult.ReturnAsync(JS, Navigation, Config, new[] { new { value, label = "" } }, ReturnMode == "2"))
         {
+            if (_revision != deliveryRevision) return;
+            _retryResult = value;
             _message = "Не удалось передать результат в исходное окно.";
             StateHasChanged();
         }
@@ -224,6 +249,7 @@
 
     private async Task RefreshAsync()
     {
+        if (_busy || _completed) return;
         if (!Dirty || await ChoiceAsync(false) == ClayEditorCancelChoice.CloseWithoutSaving)
             await ReadAsync();
     }

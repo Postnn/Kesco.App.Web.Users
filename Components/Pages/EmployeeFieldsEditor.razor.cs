@@ -14,6 +14,8 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.SqlClient;
 using Microsoft.JSInterop;
 using MudBlazor;
+using MudBlazor.Extensions;
+using MudBlazor.Extensions.Options;
 
 namespace Kesco.App.Web.Users.Components.Pages;
 
@@ -41,17 +43,6 @@ public partial class EmployeeFieldsEditor
     private static readonly string[] Statuses = ["Работает", "Длительно отсутствует", "Гость персональный",
         "Уволен", "Гость по гостевой карточке", "Арендатор", "Посторонний"];
     private static readonly string[] Languages = ["ru", "en", "fr", "de"];
-    private readonly ClayToolbarButtonOptions _ok = new()
-    {
-        Text = "ОК", Title = "Сохранить и закрыть", Icon = Icons.Material.Filled.Check,
-        Color = Color.Primary, Variant = Variant.Filled
-    };
-    private readonly ClayToolbarButtonOptions _apply = new()
-    {
-        Text = "Применить", Title = "Сохранить без закрытия", Icon = Icons.Material.Filled.Save
-    };
-    private readonly ClayToolbarButtonOptions _refresh = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
-    private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private readonly ClayToolbarButtonOptions _receipt = new() { Text = "Оборудование", Icon = Icons.Material.Filled.Build };
     private readonly ClayToolbarButtonOptions _photos = new() { Text = "Фотографии", Icon = Icons.Material.Filled.Photo };
     private readonly ClayToolbarButtonOptions _unlock = new() { Text = "Разблокировать", Icon = Icons.Material.Filled.LockOpen };
@@ -292,25 +283,13 @@ public partial class EmployeeFieldsEditor
     private async Task<ClayEditorCancelChoice> ChooseAsync(bool allowReset)
     {
         var parameters = new DialogParameters { [nameof(ClayEditorCancelDialog.AllowReset)] = allowReset };
-        var dialog = await Dialogs.ShowAsync<ClayEditorCancelDialog>("Отмена изменений", parameters);
+        var dialog = await Dialogs.ShowExAsync<ClayEditorCancelDialog>("Отмена изменений", parameters,
+            new DialogOptionsEx { CloseButton = true, CloseOnEscapeKey = true, DragMode = MudDialogDragMode.Simple });
         return await dialog.Result is { Canceled: false, Data: ClayEditorCancelChoice choice }
             ? choice : ClayEditorCancelChoice.Continue;
     }
 
-    private async Task ResetAsync()
-    {
-        if (Dirty)
-        {
-            var parameters = new DialogParameters
-            {
-                [nameof(ClayEditorCancelDialog.AllowReset)] = false,
-                [nameof(ClayEditorCancelDialog.CloseText)] = "Обновить без сохранения"
-            };
-            var dialog = await Dialogs.ShowAsync<ClayEditorCancelDialog>("Обновить данные?", parameters);
-            if (await dialog.Result is not { Canceled: false, Data: ClayEditorCancelChoice.CloseWithoutSaving }) return;
-        }
-        await RunAsync(LoadAsync);
-    }
+    private Task ResetAsync() => CanCommit && !Dirty ? RunAsync(LoadAsync) : Task.CompletedTask;
 
     private async Task CancelAsync()
     {

@@ -10,17 +10,17 @@
     <ClayEntityForm Changed="@(new ClayChangeInfo(_original?.ChangedById, _original?.ChangedBy, _original?.ChangedAt))"
                     Loading="@(_initial || _busy)" LoadingText="Загрузка данных сотрудника…">
         <Toolbar>
-            <ClayToolbar>
-                <ClayToolbarButton Options="_ok" Disabled="@(!CanCommit)" OnClick="@(() => SaveAsync(true))" />
-                <ClayToolbarButton Options="_apply" Disabled="@(!CanCommit || !Dirty)" OnClick="@(() => SaveAsync(false))" />
-                @if (string.IsNullOrEmpty(ReturnId) || ReturnId == "0")
-                {
-                    <ClayToolbarButton Options="_receipt" Disabled="@(_busy || _edit == null || Report == null)" OnClick="OpenReportAsync" />
-                    <ClayToolbarButton Options="_photos" Disabled="@(_busy || _edit == null)" OnClick="OpenPhotosAsync" />
-                }
-                <ClayToolbarButton Options="_refresh" Disabled="@_busy" OnClick="ResetAsync" />
-                <ClayToolbarButton Options="_cancel" Disabled="@_busy" OnClick="CancelAsync" />
-            </ClayToolbar>
+            <ClayEditorToolbar Modified="@(Dirty)" SaveBlocked="@(!CanCommit)"
+                OnCommit="SaveAsync" OnReload="ResetAsync" OnRefreshNotifications="StateHasChanged"
+                OnEditorCancel="CancelAsync">
+                <BeforeRefresh>
+                    @if (string.IsNullOrEmpty(ReturnId) || ReturnId == "0")
+                    {
+                        <ClayToolbarButton Options="_receipt" Disabled="@(_busy || _edit == null || Report == null)" OnClick="OpenReportAsync" />
+                        <ClayToolbarButton Options="_photos" Disabled="@(_busy || _edit == null)" OnClick="OpenPhotosAsync" />
+                    }
+                </BeforeRefresh>
+            </ClayEditorToolbar>
         </Toolbar>
         <ChildContent>
             <ClayPresencePanel Target="_presence" />
