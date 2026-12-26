@@ -106,7 +106,10 @@
     private void ClearOwner()
     {
         _presence = null;
+        _deliveryAddress = null;
         _retryResult = null;
+        _focus = false;
+        _employee = 0;
         _row = _preview = null;
         _source = _target = null;
         _login = _result = null;
@@ -126,6 +129,13 @@
         _message = null;
         var address = Navigation.Uri;
         var submitted = _target;
+        bool Current() => version == _revision && address == Navigation.Uri;
+        void RejectOwner()
+        {
+            ClearOwner();
+            _appliedAddress = null;
+            _message = "Не подтверждён текущий сотрудник. Повторите загрузку.";
+        }
         try
         {
             if (!int.TryParse(Id, out var employee) || employee <= 0 ||
@@ -135,12 +145,25 @@
                 return;
             }
             int? location = source == 0 ? null : source;
-            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var identity = (await Auth.GetAuthenticationStateAsync()).User.Identity;
+            if (!Current()) return;
+            var login = identity?.Name;
+            if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(login) ||
+                _login != null && !string.Equals(login, _login, StringComparison.OrdinalIgnoreCase))
+            {
+                RejectOwner();
+                return;
+            }
             var actor = await Employee.GetCurrentAsync(Db, login);
-            if (version != _revision || address != Navigation.Uri) return;
-            var row = actor == null ? null : await EmployeeWorkplace.ReadAuthorizedAsync(Db, login, actor.Id, employee, location, location);
-            if (version != _revision || address != Navigation.Uri) return;
-            if (row == null || _actor != 0 && _actor != actor?.Id)
+            if (!Current()) return;
+            if (actor is not { Id: > 0 } || _actor != 0 && actor.Id != _actor)
+            {
+                RejectOwner();
+                return;
+            }
+            var row = await EmployeeWorkplace.ReadAuthorizedAsync(Db, login, actor.Id, employee, location, location);
+            if (!Current()) return;
+            if (row == null)
             {
                 ClearOwner();
                 _message = "Сотрудник или рабочее место недоступны.";
@@ -166,7 +189,7 @@
         }
         catch (SqlException)
         {
-            if (version == _revision) _message = "Не удалось перечитать данные. Повторите попытку.";
+            if (Current()) _message = "Не удалось перечитать данные. Повторите попытку.";
         }
         finally { if (version == _revision) _busy = false; }
     }

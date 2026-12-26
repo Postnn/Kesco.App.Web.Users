@@ -101,6 +101,7 @@
     private readonly ClaySelectOptions _basis = new() { Required = true, Label = "Документ-основание", LabelPlacement = ClayLabelPlacement.Left };
     private readonly ClayTextAreaOptions _notes = new() { Required = true, Label = "Примечание", LabelPlacement = ClayLabelPlacement.Left, MaxLength = 300 };
     private readonly CancellationTokenSource _lifetime = new();
+    private string? _login;
     private Employee? CurrentUser { get; set; }
     private EmployeeReplacement? _row, _original;
     private bool _busy, _completed, _returnPending, _disposed;
@@ -126,7 +127,9 @@
     private void ClearOwner()
     {
         _presence = null;
+        _deliveryAddress = null;
         _retryResult = null;
+        _focus = _login = null;
         _original = _row = null;
         CurrentUser = null;
         Documents.PersonId = null;
@@ -145,6 +148,13 @@
         _message = null;
         var address = Navigation.Uri;
         var submitted = _row is null ? null : _row with { };
+        bool Current() => version == _revision && address == Navigation.Uri;
+        void RejectOwner()
+        {
+            ClearOwner();
+            _appliedAddress = null;
+            _message = "Не подтверждён текущий сотрудник. Повторите загрузку.";
+        }
         try
         {
             if (!int.TryParse(string.IsNullOrEmpty(Id) ? "0" : Id, out var id) || id < 0 ||
@@ -155,19 +165,32 @@
                 return;
             }
             var token = _lifetime.Token;
-            var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
+            var identity = (await Auth.GetAuthenticationStateAsync()).User.Identity;
+            if (!Current()) return;
+            var login = identity?.Name;
+            if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(login) ||
+                _login != null && !string.Equals(login, _login, StringComparison.OrdinalIgnoreCase))
+            {
+                RejectOwner();
+                return;
+            }
             var actor = await Employee.GetCurrentAsync(Db, login, token);
-            var row = actor == null ? null : await EmployeeReplacement.ReadAsync(Db, id, uid == 0 ? null : uid,
-                actor.Id, login, token);
-            if (version != _revision) return;
-            if (address != Navigation.Uri) return;
-            if (row == null || CurrentUser != null && actor?.Id != CurrentUser.Id)
+            if (!Current()) return;
+            if (actor is not { Id: > 0 } || CurrentUser != null && actor.Id != CurrentUser.Id)
+            {
+                RejectOwner();
+                return;
+            }
+            var row = await EmployeeReplacement.ReadAsync(Db, id, uid == 0 ? null : uid, actor.Id, login, token);
+            if (!Current()) return;
+            if (row == null)
             {
                 ClearOwner();
                 _message = id == 0 ? $"Сотрудник с кодом #{uid} не найден или недоступен" : "Замещение недоступно для указанного сотрудника.";
                 return;
             }
             if (_row != submitted) return;
+            _login = login;
             CurrentUser = actor;
             _presence = row.Id == 0 ? null : new ClayPresenceTarget(
                 ClayPresenceKey.Create("inventory", "employee-replacement", row.Id), async (principal, token) =>
@@ -187,7 +210,7 @@
         catch (OperationCanceledException) when (_disposed) { }
         catch (SqlException)
         {
-            if (version == _revision) _message = "Не удалось перечитать данные. Повторите попытку.";
+            if (Current()) _message = "Не удалось перечитать данные. Повторите попытку.";
         }
         finally { if (version == _revision) _busy = false; }
     }
