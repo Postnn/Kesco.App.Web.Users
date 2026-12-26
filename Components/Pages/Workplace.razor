@@ -45,7 +45,7 @@
                     <div>@_row.Name</div>
                     <div data-clay-field="Workplace">
                         <ClayFieldChange Changed="@Dirty">
-                            <ClaySelect TItem="LocationLookup" TValue="int?" DataSource="Locations"
+                            <ClaySelect TItem="LocationLookup" TValue="int?" DataSource="@Source"
                                 ValueSelector="@(e => (int?)e.Id)" TextSelector="@(e => e.Name)"
                                 Value="_target" ValueChanged="SelectAsync" Options="_options" />
                         </ClayFieldChange>
@@ -66,6 +66,30 @@
 </ClayEntityForm>
 
 @code {
+    private sealed class ComputerSource(DbManager db) : IClaySelectDataSource<LocationLookup, int?>
+    {
+        /// <inheritdoc />
+        public async Task<ClaySelectResult<LocationLookup>> SearchAsync(ClaySelectSearchRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            var rows = await EmployeeWorkplace.FindComputersAsync(db, null, request.SearchText, request.Limit + 1, cancellationToken);
+            return new() { Items = rows.Take(request.Limit).ToList(), HasMore = rows.Length > request.Limit };
+        }
+
+        /// <inheritdoc />
+        public async Task<LocationLookup?> GetByIdAsync(int? id, CancellationToken cancellationToken = default) =>
+            id is > 0 ? (await EmployeeWorkplace.FindComputersAsync(db, id, null, 1, cancellationToken)).SingleOrDefault() : null;
+    }
+
+    [SupplyParameterFromQuery(Name = "workPlace")] private string? Restriction { get; set; }
+    [SupplyParameterFromQuery(Name = "employeeCard")] private string? EmployeeCard { get; set; }
+    [SupplyParameterFromQuery(Name = "requestId")] private string? Channel { get; set; }
+    [SupplyParameterFromQuery(Name = "returnOrigin")] private string? ReturnOrigin { get; set; }
+    [SupplyParameterFromQuery(Name = "returnFormat")] private string? ReturnFormat { get; set; }
+    private ComputerSource? _computers;
+    private IClaySelectDataSource<LocationLookup, int?> Source =>
+        Restriction == "1" ? _computers ??= new ComputerSource(Db) : Locations;
+
     private ClayPresenceTarget? _presence;
     /// <summary>Сотрудник.</summary>
     [SupplyParameterFromQuery] public string? Id { get; set; }
@@ -101,7 +125,12 @@
         _completed = false;
         try
         {
-            if (!int.TryParse(Id, out _employee) || _employee <= 0 ||
+            if (Restriction is not (null or "1") ||
+                (Channel != null || ReturnOrigin != null || ReturnFormat != null) &&
+                (Restriction != "1" || ReturnFormat != "items" || ReturnMode != "1" ||
+                 !Guid.TryParseExact(Channel, "N", out _) ||
+                 !ClayReturnOrigins.Allows(new Uri(Navigation.Uri), ReturnOrigin, ClayReturnOrigins.For(Config, "Users"))) ||
+                !int.TryParse(Id, out _employee) || _employee <= 0 ||
                 !int.TryParse(string.IsNullOrEmpty(IdLoc) ? "0" : IdLoc, out var source) || source < 0)
             {
                 _message = "Неверно переданы параметры. Работа формы невозможна!";
@@ -149,7 +178,9 @@
     }
 
     private async Task<EmployeeWorkplace?> ReadStateAsync(int? source, int? target) =>
-        await EmployeeWorkplace.ReadAuthorizedAsync(Db, _login, _actor, _employee, source, target);
+        Restriction == "1"
+            ? await EmployeeWorkplace.ReadForPersonAsync(Db, _login, _actor, _employee, source, target)
+            : await EmployeeWorkplace.ReadAuthorizedAsync(Db, _login, _actor, _employee, source, target);
 
     private async Task SubmitAsync(bool delete)
     {
@@ -172,6 +203,11 @@
                 _message = "Назначение изменено или недоступно. Обновите форму.";
                 return;
             }
+            if (Restriction == "1" && !delete && !state.Computer)
+            {
+                _message = "Выберите компьютеризированное рабочее место.";
+                return;
+            }
             var check = state.Check();
             if (check.Blocked) { _message = check.Message; return; }
             if (!check.Unchanged)
@@ -179,7 +215,9 @@
                 if (check.Message != null && await Dialogs.ShowMessageBoxAsync("Рабочее место", check.Message, "Да", "Нет") != true) return;
                 var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
                 if (version != _revision) return;
-                var saved = await state.SaveAsync(Db, login, _actor, check.Message != null);
+                var saved = Restriction == "1"
+                    ? await state.SaveComputerAsync(Db, login, _actor, check.Message != null)
+                    : await state.SaveAsync(Db, login, _actor, check.Message != null);
                 if (version != _revision) return;
                 if (!saved) { _message = "Условия назначения изменились. Обновите форму."; return; }
             }
@@ -196,6 +234,23 @@
         if (_focus) { _focus = false; await JS.InvokeVoidAsync("clayDialogResult.focus", "Workplace"); }
         if (_result is not { } value) return;
         _result = null;
+        if (Channel is not null)
+        {
+            var version = _revision;
+            var sent = await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", Channel,
+                new[] { new { value = _employee, label = _row!.Name } });
+            if (!sent && version == _revision)
+            {
+                _message = "Результат не передан. Не повторяйте назначение.";
+                StateHasChanged();
+            }
+            return;
+        }
+        if (EmployeeCard == "1")
+        {
+            Navigation.NavigateTo($"user?id={_employee}&workPlace=1", replace: true);
+            return;
+        }
         if (!await ClayDialogResult.ReturnAsync(JS, Navigation, Config, new[] { new { value, label = "" } }, ReturnMode == "2"))
         {
             _message = "Не удалось передать результат в исходное окно.";
@@ -219,6 +274,16 @@
         if (choice == ClayEditorCancelChoice.Continue) return;
         if (choice == ClayEditorCancelChoice.ResetAndStay) { await ReadAsync(); return; }
         _target = _source;
+        if (Channel is not null)
+        {
+            await JS.InvokeVoidAsync("claySelectAdvancedSearch.close");
+            return;
+        }
+        if (EmployeeCard == "1")
+        {
+            Navigation.NavigateTo($"user?id={_employee}&workPlace=1", replace: true);
+            return;
+        }
         await ClayDialogResult.ReturnAsync(JS, Navigation, Config, 0, ReturnMode == "2");
     }
 
