@@ -133,7 +133,8 @@
             var token = _lifetime.Token;
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
             var actor = await Employee.GetCurrentAsync(Db, login, token);
-            var row = actor == null ? null : await EmployeeReplacement.ReadAsync(Db, id, uid == 0 ? null : uid, token);
+            var row = actor == null ? null : await EmployeeReplacement.ReadAsync(Db, id, uid == 0 ? null : uid,
+                actor.Id, login, token);
             if (version != _revision) return;
             CurrentUser = actor;
             if (row == null)
@@ -147,7 +148,8 @@
                     using var independent = Db.CreateIndependent();
                     var current = await Employee.GetCurrentAsync(independent, principal.Identity?.Name, token);
                     if (current == null || current.Id != actor?.Id ||
-                        await EmployeeReplacement.ReadAsync(independent, row.Id, row.EmployeeId, token) == null)
+                        await EmployeeReplacement.ReadAsync(independent, row.Id, row.EmployeeId,
+                            current.Id, principal.Identity?.Name, token) == null)
                         return null;
                     return new ClayPresenceAccess(current.Id, current.Name, ClayPresenceActivity.Editing);
                 });
