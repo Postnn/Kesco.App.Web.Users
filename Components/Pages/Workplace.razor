@@ -90,46 +90,68 @@
     private bool Ready => !_busy && !_completed && _row != null;
 
     /// <inheritdoc />
-    protected override Task OnParametersSetAsync() => ReadAsync();
+    protected override Task OnParametersSetAsync() => ReadAsync(newOwner:true);
 
-    private string? _retryResult;
+    private string? _retryResult, _deliveryAddress;
+    private string? _appliedAddress;
     private readonly ClayToolbarButtonOptions _retryDelivery = new() { Text = "Повторить возврат", Title = "Передать результат без повторной записи", Icon = Icons.Material.Filled.Reply };
     private void RetryDelivery()
     {
-        if (!_completed || _retryResult == null) return;
+        if (!_completed || _retryResult == null || _deliveryAddress != Navigation.Uri) return;
         _result = _retryResult;
         _retryResult = null;
         _message = null;
     }
 
-    private async Task ReadAsync()
+    private void ClearOwner()
     {
-        var version = ++_revision;
-        _retryResult = null;
         _presence = null;
-        _busy = true;
+        _retryResult = null;
         _row = _preview = null;
         _source = _target = null;
-        _message = _result = null;
+        _login = _result = null;
+        _actor = 0;
         _completed = false;
+    }
+
+    private async Task ReadAsync(bool newOwner=false)
+    {
+        var version = ++_revision;
+        if (newOwner)
+        {
+            if (_appliedAddress != Navigation.Uri) _appliedAddress = null;
+            ClearOwner();
+        }
+        _busy = true;
+        _message = null;
+        var address = Navigation.Uri;
+        var submitted = _target;
         try
         {
-            if (!int.TryParse(Id, out _employee) || _employee <= 0 ||
+            if (!int.TryParse(Id, out var employee) || employee <= 0 ||
                 !int.TryParse(string.IsNullOrEmpty(IdLoc) ? "0" : IdLoc, out var source) || source < 0)
             {
                 _message = "Неверно переданы параметры. Работа формы невозможна!";
                 return;
             }
-            _source = _target = source == 0 ? null : source;
+            int? location = source == 0 ? null : source;
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
-            _login = login;
             var actor = await Employee.GetCurrentAsync(Db, login);
-            if (version != _revision) return;
-            _actor = actor?.Id ?? 0;
-            var row = actor == null ? null : await ReadStateAsync(_source, _target);
-            if (version != _revision) return;
+            if (version != _revision || address != Navigation.Uri) return;
+            var row = actor == null ? null : await EmployeeWorkplace.ReadAuthorizedAsync(Db, login, actor.Id, employee, location, location);
+            if (version != _revision || address != Navigation.Uri) return;
+            if (row == null || _actor != 0 && _actor != actor?.Id)
+            {
+                ClearOwner();
+                _message = "Сотрудник или рабочее место недоступны.";
+                return;
+            }
+            if (_target != submitted) return;
+            _source = _target = location;
+            _employee = employee;
+            _actor = actor!.Id;
+            _login = login;
             _row = _preview = row;
-            var employee = _employee;
             _presence = row == null || source == 0 ? null : new ClayPresenceTarget(
                 ClayPresenceKey.Create("inventory", "employee-workplace", employee, source), async (principal, token) =>
                 {
@@ -141,9 +163,11 @@
                         return null;
                     return new ClayPresenceAccess(current.Id, current.Name, ClayPresenceActivity.Editing);
                 });
-            if (row == null) _message = "Сотрудник или рабочее место недоступны.";
         }
-        catch (SqlException) { /* ClayErrorBar */ }
+        catch (SqlException)
+        {
+            if (version == _revision) _message = "Не удалось перечитать данные. Повторите попытку.";
+        }
         finally { if (version == _revision) _busy = false; }
     }
 
@@ -175,11 +199,12 @@
             return;
         }
         var version = _revision;
+        var ownerAddress = Navigation.Uri;
         _busy = true;
         try
         {
             var state = await ReadStateAsync(_source, delete ? null : _target);
-            if (version != _revision) return;
+            if (version != _revision || ownerAddress != Navigation.Uri) return;
             if (state == null || state.ChangedAt != _row!.ChangedAt)
             {
                 _message = "Назначение изменено или недоступно. Обновите форму.";
@@ -191,9 +216,9 @@
             {
                 if (check.Message != null && await Dialogs.ShowMessageBoxAsync("Рабочее место", check.Message, "Да", "Нет") != true) return;
                 var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
-                if (version != _revision) return;
+                if (version != _revision || ownerAddress != Navigation.Uri) return;
                 var saved = await state.SaveAsync(Db, login, _actor, check.Message != null);
-                if (version != _revision) return;
+                if (version != _revision || ownerAddress != Navigation.Uri) return;
                 if (!saved) { _message = "Условия назначения изменились. Обновите форму."; return; }
             }
             if (!close && !delete)
@@ -201,10 +226,12 @@
                 _source = _target;
                 _busy = false;
                 var url = Navigation.GetUriWithQueryParameter("IdLoc", _target);
+                _appliedAddress = url;
                 if (url == Navigation.Uri) await ReadAsync();
                 else Navigation.NavigateTo(url, replace: true);
                 return;
             }
+            _deliveryAddress = ownerAddress;
             _completed = true;
             _result = check.Unchanged ? "0" : "1";
         }
@@ -219,9 +246,17 @@
         if (_result is not { } value) return;
         _result = null;
         var deliveryRevision = _revision;
-        if (!await ClayDialogResult.ReturnAsync(JS, Navigation, Config, new[] { new { value, label = "" } }, ReturnMode == "2"))
+        if (_deliveryAddress != Navigation.Uri) return;
+        try
         {
-            if (_revision != deliveryRevision) return;
+            if (await ClayDialogResult.ReturnAsync(JS, Navigation, Config, new[] { new { value, label = "" } }, ReturnMode == "2")) return;
+        }
+        catch (Exception ex) when (ex is JSException or OperationCanceledException or InvalidOperationException)
+        {
+            // Отсутствие ответа после записи не разрешает повторную запись.
+        }
+        if (_revision == deliveryRevision && _deliveryAddress == Navigation.Uri)
+        {
             _retryResult = value;
             _message = "Не удалось передать результат в исходное окно.";
             StateHasChanged();
@@ -239,11 +274,20 @@
 
     private async Task CancelAsync()
     {
+        if (_busy) return;
         if (_completed) { await JS.InvokeVoidAsync("window.close"); return; }
+        var version = _revision;
+        var address = Navigation.Uri;
         var choice = Dirty ? await ChoiceAsync(true) : ClayEditorCancelChoice.CloseWithoutSaving;
-        if (choice == ClayEditorCancelChoice.Continue) return;
+        if (version != _revision || address != Navigation.Uri || choice == ClayEditorCancelChoice.Continue) return;
         if (choice == ClayEditorCancelChoice.ResetAndStay) { await ReadAsync(); return; }
         _target = _source;
+        // После «Применить» запись уже подтверждена. Закрытие не передаёт даже 0.
+        if (_appliedAddress == address)
+        {
+            await JS.InvokeVoidAsync("window.close");
+            return;
+        }
         await ClayDialogResult.ReturnAsync(JS, Navigation, Config, 0, ReturnMode == "2");
     }
 

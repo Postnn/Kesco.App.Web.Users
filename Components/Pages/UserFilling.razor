@@ -110,28 +110,41 @@
     private bool Dirty => !_completed && _row != _original;
 
     /// <inheritdoc />
-    protected override Task OnParametersSetAsync() => ReadAsync();
+    protected override Task OnParametersSetAsync() => ReadAsync(newOwner:true);
 
-    private string? _retryResult;
+    private string? _retryResult, _deliveryAddress;
+    private string? _appliedAddress;
     private readonly ClayToolbarButtonOptions _retryDelivery = new() { Text = "Повторить возврат", Title = "Передать результат без повторной записи", Icon = Icons.Material.Filled.Reply };
     private void RetryDelivery()
     {
-        if (!_completed || _retryResult == null) return;
+        if (!_completed || _retryResult == null || _deliveryAddress != Navigation.Uri) return;
         _returnPending = true;
         _retryResult = null;
         _message = null;
     }
 
-    private async Task ReadAsync()
+    private void ClearOwner()
+    {
+        _presence = null;
+        _retryResult = null;
+        _original = _row = null;
+        CurrentUser = null;
+        Documents.PersonId = null;
+        _completed = _returnPending = false;
+    }
+
+    private async Task ReadAsync(bool newOwner=false)
     {
         var version = ++_revision;
-        _retryResult = null;
-        _presence = null;
+        if (newOwner)
+        {
+            if (_appliedAddress != Navigation.Uri) _appliedAddress = null;
+            ClearOwner();
+        }
         _busy = true;
-        _completed = _returnPending = false;
-        _message = _focus = null;
-        _original = _row = null;
-        Documents.PersonId = null;
+        _message = null;
+        var address = Navigation.Uri;
+        var submitted = _row is null ? null : _row with { };
         try
         {
             if (!int.TryParse(string.IsNullOrEmpty(Id) ? "0" : Id, out var id) || id < 0 ||
@@ -147,12 +160,15 @@
             var row = actor == null ? null : await EmployeeReplacement.ReadAsync(Db, id, uid == 0 ? null : uid,
                 actor.Id, login, token);
             if (version != _revision) return;
-            CurrentUser = actor;
-            if (row == null)
+            if (address != Navigation.Uri) return;
+            if (row == null || CurrentUser != null && actor?.Id != CurrentUser.Id)
             {
+                ClearOwner();
                 _message = id == 0 ? $"Сотрудник с кодом #{uid} не найден или недоступен" : "Замещение недоступно для указанного сотрудника.";
                 return;
             }
+            if (_row != submitted) return;
+            CurrentUser = actor;
             _presence = row.Id == 0 ? null : new ClayPresenceTarget(
                 ClayPresenceKey.Create("inventory", "employee-replacement", row.Id), async (principal, token) =>
                 {
@@ -169,7 +185,10 @@
             _row = row with { };
         }
         catch (OperationCanceledException) when (_disposed) { }
-        catch (SqlException) { /* Подробности зарегистрированы DbManager. */ }
+        catch (SqlException)
+        {
+            if (version == _revision) _message = "Не удалось перечитать данные. Повторите попытку.";
+        }
         finally { if (version == _revision) _busy = false; }
     }
 
@@ -194,15 +213,16 @@
     {
         if (!CanWrite || _row == null || CurrentUser == null) return;
         var version = _revision;
+        var ownerAddress = Navigation.Uri;
         var snapshot = _row with { };
         _busy = true;
         _message = null;
         try
         {
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
-            if (version != _revision) return;
+            if (version != _revision || ownerAddress != Navigation.Uri) return;
             var problem = await snapshot.SaveAsync(Db, DocumentDb, login, CurrentUser.Id);
-            if (version != _revision) return;
+            if (version != _revision || ownerAddress != Navigation.Uri) return;
             if (problem is { } error)
             {
                 _message = error.Message;
@@ -210,15 +230,18 @@
                 return;
             }
             var created = _row?.Id == 0;
-            _row = _original = snapshot;
+            _original = snapshot;
+            _row = snapshot with { };
             if (!close)
             {
                 _busy = false;
+                _appliedAddress = created ? Navigation.GetUriWithQueryParameter("id", snapshot.Id) : ownerAddress;
                 if (created)
-                    Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", snapshot.Id), replace: true);
+                    Navigation.NavigateTo(_appliedAddress, replace: true);
                 else await ReadAsync();
                 return;
             }
+            _deliveryAddress = ownerAddress;
             _completed = true;
             _returnPending = true;
         }
@@ -238,10 +261,17 @@
         if (!_returnPending) return;
         _returnPending = false;
         var deliveryRevision = _revision;
-        if (!await ClayDialogResult.ReturnAsync(JS, Navigation, Config,
-                new[] { new { value = "1", label = "" } }, ReturnMode == "2"))
+        if (_deliveryAddress != Navigation.Uri) return;
+        try
         {
-            if (_revision != deliveryRevision) return;
+            if (await ClayDialogResult.ReturnAsync(JS, Navigation, Config, new[] { new { value = "1", label = "" } }, ReturnMode == "2")) return;
+        }
+        catch (Exception ex) when (ex is JSException or OperationCanceledException or InvalidOperationException)
+        {
+            // Отсутствие ответа после записи не разрешает повторную запись.
+        }
+        if (_revision == deliveryRevision && _deliveryAddress == Navigation.Uri)
+        {
             _retryResult = "1";
             _message = "Замещение сохранено. Не удалось передать результат в исходное окно.";
             StateHasChanged();
@@ -259,11 +289,20 @@
 
     private async Task CancelAsync()
     {
+        if (_busy) return;
         if (_completed) { await JS.InvokeVoidAsync("window.close"); return; }
+        var version = _revision;
+        var address = Navigation.Uri;
         var choice = Dirty ? await ChoiceAsync(true) : ClayEditorCancelChoice.CloseWithoutSaving;
-        if (choice == ClayEditorCancelChoice.Continue) return;
+        if (version != _revision || address != Navigation.Uri || choice == ClayEditorCancelChoice.Continue) return;
         if (choice == ClayEditorCancelChoice.ResetAndStay) { await ReadAsync(); return; }
         _row = _original;
+        // После «Применить» запись уже подтверждена. Закрытие не передаёт даже 0.
+        if (_appliedAddress == address)
+        {
+            await JS.InvokeVoidAsync("window.close");
+            return;
+        }
         await ClayDialogResult.ReturnAsync(JS, Navigation, Config, 0, ReturnMode == "2");
     }
 

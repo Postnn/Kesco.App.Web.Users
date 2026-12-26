@@ -10,8 +10,8 @@
 
 <ClayEntityForm Loading="_saving" LoadingText="Сохранение фотографии…">
     <Toolbar>
-        <ClayEditorToolbar Modified="@(!_saved && (_bytes != null || _date.HasValue))" SaveBlocked="@(!CanSave)"
-            OnCommit="SaveAsync" OnReload="Reset" OnRefreshNotifications="RefreshPhotoNotifications"
+        <ClayEditorToolbar Modified="@(_reading || !_saved && (_bytes != null || _date.HasValue))" SaveBlocked="@(!CanSave)"
+            OnCommit="SaveAsync" OnReload="@(() => { if (!_reading) Reset(); })" OnRefreshNotifications="RefreshPhotoNotifications"
             IsNew="true" OnDiscardClose="Cancelled" Revision="@((_fileId, _date))" />
     </Toolbar>
     <ChildContent>

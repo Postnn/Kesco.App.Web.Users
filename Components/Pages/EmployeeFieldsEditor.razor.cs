@@ -289,7 +289,7 @@ public partial class EmployeeFieldsEditor
             ? choice : ClayEditorCancelChoice.Continue;
     }
 
-    private Task ResetAsync() => CanCommit && !Dirty ? RunAsync(LoadAsync) : Task.CompletedTask;
+    private Task ResetAsync() => !_busy && !_disposed && _pending==0 && !Dirty ? RunAsync(LoadAsync) : Task.CompletedTask;
 
     private async Task CancelAsync()
     {
