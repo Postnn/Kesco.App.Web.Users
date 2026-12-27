@@ -26,15 +26,16 @@
 <ClayEntityForm Changed="@(new ClayChangeInfo(_original?.ChangedBy, _original?.Editor, _original?.ChangedAt))"
                 Loading="_busy" LoadingText="Замещение сотрудника…">
     <Toolbar>
-        <ClayEditorToolbar Modified="@(Dirty)" SaveBlocked="@(!CanWrite)"
-            OnCommit="SaveAsync" OnReload="RefreshAsync" OnRefreshNotifications="StateHasChanged"
-            OnEditorCancel="CancelAsync">
-            <AfterCancel>
+        <ClayEditorToolbar @key="_revision" Modified="Dirty" IsNew="@(_row?.Id == 0)"
+            SaveBlocked="@(!CanWrite)" ResetBlocked="@(_uncertain || _busy)"
+            SaveAsync="WriteAsync" OnSavedClose="CompleteAsync" OnDiscardClose="CloseAsync"
+            OnReload="ReloadAsync" OnRefreshNotifications="ValidateInput" ReadStateAsync="ReadStateAsync">
+            <BeforeRefresh>
                 @if (_retryResult != null)
                 {
                     <ClayToolbarButton Options="_retryDelivery" OnClick="RetryDelivery" />
                 }
-            </AfterCancel>
+            </BeforeRefresh>
         </ClayEditorToolbar>
     </Toolbar>
     <ChildContent>
@@ -46,38 +47,38 @@
         @if (_row != null && _original != null)
         {
             <ClayEditorFocusScope @key="_original" Label="Замещение сотрудника" Ready="@(!_busy && !_completed)"
-                                  Inert="@(_busy || _completed)" AdvanceOnEnter="true">
+                                  Inert="@(_busy || _completed || _uncertain)" AdvanceOnEnter="true">
                 <div class="users-replacement">
                     <div>Замещаемый сотрудник:
                         <a href="@($"user?id={_row.EmployeeId}")" target="_blank" rel="noopener">@_row.EmployeeName</a>
                     </div>
                     <div data-clay-field="StartDate">
                         <ClayFieldChange Changed="@(_row.StartDate != _original.StartDate)">
-                            <ClayDatePicker @bind-Value="_row.StartDate" Options="_from" />
+                            <ClayDatePicker Value="@_row.StartDate" ValueChanged="value => { if (CanWrite) _row.StartDate = value; }" Options="_from" />
                         </ClayFieldChange>
                     </div>
                     <div data-clay-field="ReturnDate">
                         <ClayFieldChange Changed="@(_row.ReturnDate != _original.ReturnDate)">
-                            <ClayDatePicker @bind-Value="_row.ReturnDate" Options="_to" />
+                            <ClayDatePicker Value="@_row.ReturnDate" ValueChanged="value => { if (CanWrite) _row.ReturnDate = value; }" Options="_to" />
                         </ClayFieldChange>
                     </div>
                     <div data-clay-field="DeputyId">
                         <ClayFieldChange Changed="@(_row.DeputyId != _original.DeputyId)" WatchLookupRaw="true">
                             <ClaySelect TItem="Employee" TValue="int?" DataSource="Employees" AdvancedSearch="FindDeputyAsync"
                                         ValueSelector="@(e => (int?)e.Id)" TextSelector="@(e => e.Name)"
-                                        @bind-Value="_row.DeputyId" Options="_deputy" />
+                                        Value="@_row.DeputyId" ValueChanged="value => { if (CanWrite) _row.DeputyId = value; }" Options="_deputy" />
                         </ClayFieldChange>
                     </div>
                     <div data-clay-field="DocumentId">
                         <ClayFieldChange Changed="@(_row.DocumentId != _original.DocumentId)" WatchLookupRaw="true">
                             <ClaySelect TItem="DocumentLookup" TValue="int?" DataSource="Documents"
                                         ValueSelector="@(e => (int?)e.Id)" TextSelector="@(e => e.DisplayName)"
-                                        @bind-Value="_row.DocumentId" Options="_basis" />
+                                        Value="@_row.DocumentId" ValueChanged="value => { if (CanWrite) _row.DocumentId = value; }" Options="_basis" />
                         </ClayFieldChange>
                     </div>
                     <div data-clay-field="Notes">
                         <ClayFieldChange Changed="@(_row.Notes != _original.Notes)">
-                            <ClayTextArea @bind-Value="_row.Notes" Options="_notes" />
+                            <ClayTextArea Value="@_row.Notes" ValueChanged="value => { if (CanWrite) _row.Notes = value; }" Options="_notes" />
                         </ClayFieldChange>
                     </div>
                 </div>
@@ -95,6 +96,10 @@
     /// <summary>Режим возврата V4.</summary>
     [SupplyParameterFromQuery(Name = "return")] public string? ReturnMode { get; set; }
     [Inject(Key = "DS_doc")] private DbManager DocumentDb { get; set; } = null!;
+    private bool _uncertain;
+    private EmployeeReplacement? _observed;
+    private long _inputVersion;
+    private int? _appliedId;
     private readonly ClayDatePickerOptions _from = new() { Required = true, Label = "Первый день отсутствия", LabelPlacement = ClayLabelPlacement.Left };
     private readonly ClayDatePickerOptions _to = new() { Required = true, Label = "День выхода на работу", LabelPlacement = ClayLabelPlacement.Left };
     private readonly ClaySelectOptions _deputy = new() { Required = true, Label = "Исполняющий обязанности", LabelPlacement = ClayLabelPlacement.Left };
@@ -107,7 +112,7 @@
     private bool _busy, _completed, _returnPending, _disposed;
     private string? _message, _focus;
     private int _revision;
-    private bool CanWrite => !_busy && !_completed && CurrentUser != null && _row != null;
+    private bool CanWrite => !_busy && !_uncertain && !_completed && CurrentUser != null && _row != null;
     private bool Dirty => !_completed && _row != _original;
 
     /// <inheritdoc />
@@ -133,7 +138,9 @@
         _original = _row = null;
         CurrentUser = null;
         Documents.PersonId = null;
-        _completed = _returnPending = false;
+        _completed = _returnPending = _uncertain = false;
+        _observed = null;
+        _appliedId = null;
     }
 
     private async Task ReadAsync(bool newOwner=false)
@@ -232,9 +239,9 @@
         return ClaySelectExternalResult<Employee, int?>.FromItem(employee);
     }
 
-    private async Task SaveAsync(bool close)
+    private async Task<bool> WriteAsync()
     {
-        if (!CanWrite || _row == null || CurrentUser == null) return;
+        if (!CanWrite || _row == null || CurrentUser == null) return false;
         var version = _revision;
         var ownerAddress = Navigation.Uri;
         var snapshot = _row with { };
@@ -242,34 +249,79 @@
         _message = null;
         try
         {
+            await InvokeAsync(StateHasChanged);
             var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
-            if (version != _revision || ownerAddress != Navigation.Uri) return;
+            if (version != _revision || ownerAddress != Navigation.Uri) return false;
             var problem = await snapshot.SaveAsync(Db, DocumentDb, login, CurrentUser.Id);
-            if (version != _revision || ownerAddress != Navigation.Uri) return;
+            if (version != _revision || ownerAddress != Navigation.Uri) return false;
             if (problem is { } error)
             {
                 _message = error.Message;
                 _focus = error.Field;
-                return;
-            }
-            var created = _row?.Id == 0;
-            _original = snapshot;
-            _row = snapshot with { };
-            if (!close)
-            {
-                _busy = false;
-                _appliedAddress = created ? Navigation.GetUriWithQueryParameter("id", snapshot.Id) : ownerAddress;
-                if (created)
-                    Navigation.NavigateTo(_appliedAddress, replace: true);
-                else await ReadAsync();
-                return;
+                return false;
             }
             _deliveryAddress = ownerAddress;
-            _completed = true;
-            _returnPending = true;
+            _appliedAddress = _row?.Id == 0 ? Navigation.GetUriWithQueryParameter("id", snapshot.Id) : ownerAddress;
+            _appliedId = snapshot.Id;
+            _original = snapshot;
+            _row = snapshot with { };
+            return true;
         }
-        catch (SqlException) { /* Подробности зарегистрированы DbManager. */ }
-        finally { if (version == _revision) _busy = false; }
+        catch (SqlException)
+        {
+            if (version == _revision && ownerAddress == Navigation.Uri)
+            {
+                _uncertain = true;
+                _message = "Не удалось подтвердить результат записи. Перед повтором требуется сверка.";
+            }
+            return false;
+        }
+        finally
+        {
+            if (version == _revision && !_disposed)
+            {
+                _busy = false;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private void CompleteAsync()
+    {
+        if (_disposed || _deliveryAddress != Navigation.Uri) return;
+        _completed = true;
+        _returnPending = true;
+    }
+
+    private Task<ClayEditorState?> ReadStateAsync()
+    {
+        if (_observed != _row)
+        {
+            _observed = _row is null ? null : _row with { };
+            _inputVersion++;
+        }
+        return Task.FromResult<ClayEditorState?>(_disposed || _busy ? null : new(Dirty, _revision, _inputVersion));
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_busy || _completed || _uncertain || _disposed) return;
+        if (_appliedId is > 0 && !string.Equals(Id, _appliedId.ToString(), StringComparison.Ordinal))
+        {
+            var url = Navigation.GetUriWithQueryParameter("id", _appliedId);
+            _appliedId = null;
+            Navigation.NavigateTo(url, replace: true);
+            return;
+        }
+        await ReadAsync();
+    }
+
+    private void ValidateInput()
+    {
+        if (_uncertain) return;
+        var problem = _row?.Validate();
+        _message = problem?.Message;
+        _focus = problem?.Field;
     }
 
     /// <inheritdoc />
@@ -310,15 +362,11 @@
             ? choice : ClayEditorCancelChoice.Continue;
     }
 
-    private async Task CancelAsync()
+    private async Task CloseAsync()
     {
-        if (_busy) return;
-        if (_completed) { await JS.InvokeVoidAsync("window.close"); return; }
-        var version = _revision;
+        if (_busy || _disposed) return;
         var address = Navigation.Uri;
-        var choice = Dirty ? await ChoiceAsync(true) : ClayEditorCancelChoice.CloseWithoutSaving;
-        if (version != _revision || address != Navigation.Uri || choice == ClayEditorCancelChoice.Continue) return;
-        if (choice == ClayEditorCancelChoice.ResetAndStay) { await ReadAsync(); return; }
+        if (_completed || _uncertain) { await JS.InvokeVoidAsync("window.close"); return; }
         _row = _original;
         // После «Применить» запись уже подтверждена. Закрытие не передаёт даже 0.
         if (_appliedAddress == address)
@@ -327,13 +375,6 @@
             return;
         }
         await ClayDialogResult.ReturnAsync(JS, Navigation, Config, 0, ReturnMode == "2");
-    }
-
-    private async Task RefreshAsync()
-    {
-        if (_busy || _completed) return;
-        if (!Dirty || await ChoiceAsync(false) == ClayEditorCancelChoice.CloseWithoutSaving)
-            await ReadAsync();
     }
 
     private async Task BeforeNavigationAsync(LocationChangingContext context)

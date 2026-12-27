@@ -48,6 +48,10 @@ else if (_employee is not null)
             @if (!IsCommon && _employee.EmploymentStatus != 3 && _canViewWorkplace)
             {
                 <MudLink Href="@WorkplaceUrl">Рабочее место</MudLink>
+                @foreach (var location in _places)
+                {
+                    <MudLink Href="@(QueryHelpers.AddQueryString(WorkplaceUrl, "idLoc", location.ToString()))">Место №@location</MudLink>
+                }
             }
             else if (_employee.PersonId is null)
             {
@@ -86,13 +90,19 @@ else if (_employee is not null)
     private bool IsCommon => _employee?.CommonEmployeeId is null && _employee.EmploymentStatus == 0 && _employee.PersonId is null;
     private string? PersonUrl => _employee?.PersonId is not > 0 || string.IsNullOrWhiteSpace(Config["URI_person_form"])
         ? null : QueryHelpers.AddQueryString(Config["URI_person_form"]!, "id", _employee.PersonId.Value.ToString());
-    private string WorkplaceUrl => QueryHelpers.AddQueryString("Location.aspx", "id", _employee!.Id.ToString());
+    [SupplyParameterFromQuery(Name = "workPlace")] private string? WorkplaceMode { get; set; }
+    private string? _loadedMode;
+    private IReadOnlyList<int> _places = [];
+    private string WorkplaceUrl => $"Location.aspx?id={_employee!.Id}" +
+        (WorkplaceMode == "1" ? "&workPlace=1&employeeCard=1" : "");
     private string ReplacementHistoryUrl => QueryHelpers.AddQueryString("replacements.aspx", "id", _employee!.Id.ToString());
 
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_loadedId == Id) return;
+        if (_loadedId == Id && _loadedMode == WorkplaceMode) return;
+        _loadedMode = WorkplaceMode;
+        _places = [];
         _loadedId = Id;
         _employee = null;
         _error = null;
@@ -121,6 +131,13 @@ else if (_employee is not null)
             {
                 canViewWorkplace = await EmployeeWorkplace.HasAccessAsync(Db, id, CurrentUser.Id, login);
                 if (version != _loadVersion) return;
+                if (WorkplaceMode == "1" && canViewWorkplace)
+                {
+                    var workplace = await EmployeeWorkplace.ReadForPersonAsync(Db, login, CurrentUser.Id, id, null, null);
+                    if (version != _loadVersion) return;
+                    _places = workplace?.PlaceIds() ?? [];
+                    canViewWorkplace = workplace is not null;
+                }
                 canViewReplacementHistory = await EmployeeReplacementHistory.HasAccessAsync(Db, login, CurrentUser.Id, id, true);
                 if (version != _loadVersion) return;
             }
