@@ -47,7 +47,11 @@
                         <ClayCheckbox State="_includeChildren" StateChanged="SetIncludeChildrenAsync" Disabled="@(!_showTree)"
                                       Label="включая сотрудников подчинённых подразделений" />
                     </div>
-                    @if (_hasQuery)
+                    @if (_returnMode == 1 && _selectionInputInvalid)
+                    {
+                        <MudAlert Severity="Severity.Warning">@_selectionError</MudAlert>
+                    }
+                    else if (_hasQuery)
                     {
                         <section class="clay-search-matches d-flex flex-column flex-grow-1" aria-label="@_gridTitle">
                             <ClayGrid TEntity="EmployeeSearchRow" @key="_showShared" Items="@ResultPage" Options="_resultsOptions"
@@ -176,6 +180,8 @@
     private bool _returnItems;
     private bool _legacyCallback;
     private string? _userState;
+    private bool _requireLogin, _colleaguesFirst;
+    private int? _company;
     private int[] _initialSelection = [];
     private int? _department;
     private int _clientId;
@@ -208,6 +214,20 @@
         _requestId = query.GetValueOrDefault("requestId").ToString();
         _legacyCallback = string.IsNullOrEmpty(_requestId) && (query.ContainsKey("callbackUrl") || query.ContainsKey("callbackkey"));
         _userState = query.GetValueOrDefault("userstate").ToString();
+        if (_returnMode == 1)
+        {
+            if (new[] { "HasLogin", "SortColleagues", "IdsCompany", "userstate" }
+                .Any(key => query.TryGetValue(key, out var values) && values.Count != 1))
+            {
+                _selectionInputInvalid = true;
+                _selectionError = "Повторяются условия выбора сотрудника. Откройте поиск заново.";
+                _company = 0;
+            }
+            _requireLogin = query.GetValueOrDefault("HasLogin") == "1";
+            _colleaguesFirst = query.GetValueOrDefault("SortColleagues") == "1";
+            if (!_selectionInputInvalid && query.TryGetValue("IdsCompany", out var company))
+                _company = int.TryParse(company, out var value) && value > 0 ? value : 0;
+        }
         _clientId = int.TryParse(query.GetValueOrDefault("clid"), out var clientId) && clientId >= 0 ? clientId : 0;
         _search = query.GetValueOrDefault("search").ToString();
         if (_returnMode == 2)
@@ -235,6 +255,7 @@
         if (!firstRender)
             return;
 
+        if (_returnMode == 1 && _selectionInputInvalid) return;
         await SearchTextAsync();
         if (_disposed)
             return;
@@ -344,8 +365,12 @@
             if (_disposed || version != _queryVersion)
                 return;
             // Повторяем ORDER BY Сотрудник после восстановления искажённых имён в EmployeeSearchData.
-            _rows = rows.OrderBy(row => row.Name, EmployeeNameOrder).ThenBy(row => row.Id).ToArray();
-            _showShared = rows.Any(row => !string.IsNullOrEmpty(row.SharedName));
+            var ordered = rows.OrderBy(row => row.Name, EmployeeNameOrder).ThenBy(row => row.Id).ToArray();
+            var visible = await EmployeeSearchData.FilterCandidatesAsync(Db, ordered, _requireLogin, _colleaguesFirst,
+                _company, _lifetime.Token);
+            if (_disposed || version != _queryVersion) return;
+            _rows = visible;
+            _showShared = visible.Any(row => !string.IsNullOrEmpty(row.SharedName));
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (Microsoft.Data.SqlClient.SqlException) { }
