@@ -279,7 +279,17 @@
             if (check.Blocked) { _message = check.Message; return; }
             if (!check.Unchanged)
             {
-                if (check.Message != null && await Dialogs.ShowMessageBoxAsync("Рабочее место", check.Message, "Да", "Нет") != true) return;
+                if (check.Message != null)
+                {
+                    var confirmation = await Dialogs.ShowExAsync<ConfirmDialog>("Рабочее место",
+                        new DialogParameters<ConfirmDialog>
+                        {
+                            { dialog => dialog.Title, "Рабочее место" },
+                            { dialog => dialog.Message, check.Message },
+                            { dialog => dialog.CancelText, "Нет" }
+                        }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple });
+                    if (await confirmation.Result is not { Canceled: false, Data: true }) return;
+                }
                 var login = (await Auth.GetAuthenticationStateAsync()).User.Identity?.Name;
                 if (version != _revision || ownerAddress != Navigation.Uri) return;
                 var saved = Restriction == "1"

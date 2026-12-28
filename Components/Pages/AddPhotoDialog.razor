@@ -2,6 +2,7 @@
 
 <MudDialog Class="users-photo-dialog">
     <DialogContent>
+        <Clayzor.Lib.Web.Controls.Components.ClayErrorBar InDialog="true" />
         <CascadingValue Name="EntityFormActions" Value="@FormActions">
             <PhotoUploadForm EmployeeId="EmployeeId" Applied="Applied"
                              Saved="@(() => Dialog.Close(DialogResult.Ok(true)))" Cancelled="Dialog.Cancel" />

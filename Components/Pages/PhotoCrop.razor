@@ -44,7 +44,7 @@
     /// <summary>Перечитать миниатюру после подтверждённой записи.</summary>
     [Parameter] public EventCallback Saved { get; set; }
     private readonly ClayToolbarButtonOptions _start = new() { Text = "Создать мини-фотографию" };
-    private readonly ClayToolbarButtonOptions _save = new() { Text = "Сохранить", Icon = Icons.Material.Filled.Save };
+    private readonly ClayToolbarButtonOptions _save = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
     private readonly ClayToolbarButtonOptions _cancel = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private ElementReference _frame;
     private IJSObjectReference? _module;
